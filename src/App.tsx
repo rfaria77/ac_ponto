@@ -68,6 +68,7 @@ import {
   MessageSquare,
   Fingerprint,
   ScanFace,
+  Wallet,
 } from "lucide-react";
 import {
   ComprovantePonto,
@@ -89,6 +90,11 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PWAInstallModal } from "./components/PWAInstallModal";
 import { PainelNotificacoesTurno } from "./components/PainelNotificacoesTurno";
 import { PainelFolhaVisual } from "./components/PainelFolhaVisual";
+import {
+  RelatorioFechamentoMensal,
+  BancoFechamentoRegistro,
+  ItemAtualizacaoBanco,
+} from "./components/RelatorioFechamentoMensal";
 import {
   PortalAtalhoRapidoGPS,
   RelogioPortalAtual,
@@ -284,6 +290,7 @@ interface Colaborador {
   primeiroAcesso?: boolean; // True se precisar alterar senha no primeiro acesso
   escalaId?: string; // ID da EscalaTrabalho vinculada
   horarioTrabalho: HorarioTrabalhoColab;
+  historicoBancoFechamentos?: Record<string, BancoFechamentoRegistro>;
 }
 
 export function normalizarColaborador(raw: any): Colaborador {
@@ -338,6 +345,10 @@ export function normalizarColaborador(raw: any): Colaborador {
           diasSemanaConfig: raw.horarioTrabalho.diasSemanaConfig,
         }
       : padraoHorario,
+    historicoBancoFechamentos:
+      raw?.historicoBancoFechamentos && typeof raw.historicoBancoFechamentos === "object"
+        ? raw.historicoBancoFechamentos
+        : undefined,
   };
 }
 
@@ -604,7 +615,7 @@ export default function App() {
   const [modalExportarAFDAberta, setModalExportarAFDAberta] = useState<boolean>(false);
   const [tipoExportacaoFiscal, setTipoExportacaoFiscal] = useState<"AFD" | "AFDT">("AFD");
 
-  const [abaAtiva, setAbaAtiva] = useState<"dashboard" | "painelVisual" | "digitalizar" | "fechamento" | "historico" | "criterios" | "escalas" | "colaboradores" | "baterPonto" | "inconsistencias" | "solicitacoes">("dashboard");
+  const [abaAtiva, setAbaAtiva] = useState<"dashboard" | "painelVisual" | "digitalizar" | "fechamento" | "relatorioMensal" | "historico" | "criterios" | "escalas" | "colaboradores" | "baterPonto" | "inconsistencias" | "solicitacoes">("dashboard");
   const [filtroStatusDashboard, setFiltroStatusDashboard] = useState<"todos" | "emTurno" | "almoco" | "concluido" | "aguardando">("todos");
   const [filtroBuscaDashboard, setFiltroBuscaDashboard] = useState<string>("");
   const [filtroDeptoDashboard, setFiltroDeptoDashboard] = useState<string>("todos");
@@ -706,11 +717,29 @@ export default function App() {
       console.warn("Firestore snapshot comprovantes error:", err);
     });
 
+    const unsubFech = onSnapshot(collection(db, "fechamentos"), (snapshot) => {
+      const lista: FechamentoArmazenado[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data() as FechamentoArmazenado;
+        if (d && d.fechamento) {
+          lista.push({ ...d, id: docSnap.id });
+        }
+      });
+      if (lista.length > 0) {
+        lista.sort((a, b) => String(b.id).localeCompare(String(a.id)));
+        setFechamentosSalvos(lista);
+        localStorage.setItem("ac_gestor_fechamentos", JSON.stringify(lista));
+      }
+    }, (err) => {
+      console.warn("Firestore snapshot fechamentos error:", err);
+    });
+
     return () => {
       unsubColabs();
       unsubEscalas();
       unsubSolic();
       unsubComp();
+      unsubFech();
     };
   }, []);
   const [filtroEscalas, setFiltroEscalas] = useState<string>("");
@@ -777,7 +806,16 @@ export default function App() {
 
   // Fechamento ativo em edição/visualização
   const [fechamentoAtual, setFechamentoAtual] = useState<ResumoMensalFechamento | null>(null);
-  const [fechamentosSalvos, setFechamentosSalvos] = useState<FechamentoArmazenado[]>([]);
+  const [fechamentosSalvos, setFechamentosSalvos] = useState<FechamentoArmazenado[]>(() => {
+    const salvo = localStorage.getItem("ac_gestor_fechamentos");
+    if (salvo) {
+      try {
+        const parsed = JSON.parse(salvo);
+        if (Array.isArray(parsed)) return parsed;
+      } catch (e) {}
+    }
+    return [];
+  });
   const [filtroHistorico, setFiltroHistorico] = useState<string>("");
   const [filtroColaboradores, setFiltroColaboradores] = useState<string>("");
   const [toast, setToast] = useState<{ 
@@ -2723,12 +2761,20 @@ export default function App() {
       })
       .catch(() => {});
 
-    // 4. Buscar fechamentos gravados
+    // 4. Buscar fechamentos gravados (mescla apenas se houver dados novos no servidor sem apagar histórico local/Firestore)
     fetch("/api/fechamentos")
       .then((res) => res.json())
       .then((data: FechamentoArmazenado[]) => {
         if (Array.isArray(data) && data.length > 0) {
-          setFechamentosSalvos(data);
+          setFechamentosSalvos((prev) => {
+            const mapa = new Map<string, FechamentoArmazenado>();
+            [...data, ...prev].forEach((item) => {
+              if (item && item.id) mapa.set(item.id, item);
+            });
+            const combinados = Array.from(mapa.values());
+            localStorage.setItem("ac_gestor_fechamentos", JSON.stringify(combinados));
+            return combinados;
+          });
           const f = data[0].fechamento;
           const recal = calcularFechamentoMensal(f.dias, criterios, {
             colaboradorNome: f.colaboradorNome,
@@ -2739,15 +2785,9 @@ export default function App() {
             saldoAnteriorBancoMinutos: f.saldoAnteriorBancoMinutos,
           });
           setFechamentoAtual(recal);
-        } else {
-          setFechamentosSalvos([]);
-          setFechamentoAtual(null);
         }
       })
-      .catch(() => {
-        setFechamentosSalvos([]);
-        setFechamentoAtual(null);
-      });
+      .catch(() => {});
   }, []);
 
   const gerarFechamentoExemploInicial = () => {
@@ -2931,6 +2971,10 @@ export default function App() {
     );
 
     const { horario: horarioResolvido } = resolverEscalaEHorarioColaborador(colab, escalas);
+    const registroBancoMes = colab.historicoBancoFechamentos?.[mesAnoStr];
+    const saldoAnteriorParaCalculo = registroBancoMes
+      ? registroBancoMes.saldoAnteriorMinutos
+      : colab.saldoAnteriorBancoMinutos;
 
     const fechamentoGerado = calcularFechamentoMensal(diasSincronizados, criterios, {
       colaboradorNome: colab.nome,
@@ -2938,7 +2982,7 @@ export default function App() {
       colaboradorId: colab.id,
       mesAno: mesAnoStr,
       salarioBase: colab.salarioBase,
-      saldoAnteriorBancoMinutos: colab.saldoAnteriorBancoMinutos,
+      saldoAnteriorBancoMinutos: saldoAnteriorParaCalculo,
       horarioNominal: horarioResolvido,
     });
 
@@ -3054,13 +3098,19 @@ export default function App() {
     if (!fechamentoAtual) return;
     try {
       const novoItem: FechamentoArmazenado = {
-        id: `FECH_${Date.now()}`,
+        id: `FECH_${fechamentoAtual.colaboradorId || "COLAB"}_${fechamentoAtual.mesAno.replace("/", "")}_${Date.now()}`,
         dataCriacao: new Date().toLocaleString("pt-BR"),
         imagemUrl: imagemBase64 || undefined,
         fechamento: fechamentoAtual,
       };
 
-      setFechamentosSalvos((prev) => [novoItem, ...prev]);
+      setFechamentosSalvos((prev) => {
+        const atualizados = [novoItem, ...prev];
+        localStorage.setItem("ac_gestor_fechamentos", JSON.stringify(atualizados));
+        return atualizados;
+      });
+
+      setDoc(doc(db, "fechamentos", novoItem.id), cleanForFirestore(novoItem)).catch(() => {});
 
       // Salvar na API
       await fetch("/api/fechamentos", {
@@ -3076,13 +3126,120 @@ export default function App() {
   };
 
   const handleExcluirFechamento = async (id: string) => {
-    setFechamentosSalvos((prev) => prev.filter((f) => f.id !== id));
+    setFechamentosSalvos((prev) => {
+      const filtrados = prev.filter((f) => f.id !== id);
+      localStorage.setItem("ac_gestor_fechamentos", JSON.stringify(filtrados));
+      return filtrados;
+    });
+    deleteDoc(doc(db, "fechamentos", id)).catch(() => {});
     try {
       await fetch(`/api/fechamentos/${id}`, { method: "DELETE" });
       showToast("sucesso", "Removido", "Fechamento removido do histórico.");
     } catch (err) {
       // ignore
     }
+  };
+
+  const handleAplicarAtualizacaoBancoMensal = async (
+    mesAno: string,
+    itens: ItemAtualizacaoBanco[]
+  ) => {
+    if (!itens || itens.length === 0) return;
+
+    const [mStr, aStr] = mesAno.split("/");
+    let proxMes = (parseInt(mStr, 10) || 1) + 1;
+    let proxAno = parseInt(aStr, 10) || 2026;
+    if (proxMes > 12) {
+      proxMes = 1;
+      proxAno += 1;
+    }
+    const proximaDataBase = `01/${String(proxMes).padStart(2, "0")}/${proxAno}`;
+    const agoraIso = new Date().toISOString();
+    const agoraBR = new Date().toLocaleString("pt-BR");
+
+    const mapaItens = new Map<string, ItemAtualizacaoBanco>();
+    itens.forEach((it) => mapaItens.set(it.colaboradorId, it));
+
+    const colabsAtualizados = colaboradores.map((c) => {
+      const item = mapaItens.get(c.id);
+      if (!item) return c;
+
+      const historicoAtual = c.historicoBancoFechamentos ? { ...c.historicoBancoFechamentos } : {};
+      historicoAtual[mesAno] = {
+        saldoAnteriorMinutos: item.saldoAnteriorBase,
+        bancoCreditosMinutos: item.fechamento.bancoCreditosMesMinutos,
+        bancoDebitosMinutos: item.fechamento.bancoDebitosMesMinutos,
+        saldoLiquidoMesMinutos: item.fechamento.saldoLiquidoMesMinutos,
+        saldoAtualizadoMinutos: item.fechamento.saldoAcumuladoFinalMinutos,
+        aplicadoEm: agoraIso,
+      };
+
+      return {
+        ...c,
+        saldoAnteriorBancoMinutos: item.novoSaldoColabMinutos,
+        dataInicioSaldo: proximaDataBase,
+        observacaoSaldo: `Saldo atualizado após fechamento de ${mesAno}`,
+        historicoBancoFechamentos: historicoAtual,
+      };
+    });
+
+    setColaboradores(colabsAtualizados);
+    localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(colabsAtualizados));
+
+    // Persistir cada colaborador atualizado no Firestore e na API
+    for (const item of itens) {
+      const colabMod = colabsAtualizados.find((c) => c.id === item.colaboradorId);
+      if (!colabMod) continue;
+
+      setDoc(doc(db, "colaboradores", colabMod.id), cleanForFirestore(colabMod)).catch((err) => {
+        console.warn("Erro ao atualizar banco do colaborador no Firestore:", err);
+      });
+
+      fetch(`/api/colaboradores/${colabMod.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          saldoAnteriorBancoMinutos: colabMod.saldoAnteriorBancoMinutos,
+          dataInicioSaldo: colabMod.dataInicioSaldo,
+          observacaoSaldo: colabMod.observacaoSaldo,
+          historicoBancoFechamentos: colabMod.historicoBancoFechamentos,
+        }),
+      }).catch(() => {});
+    }
+
+    // Gravar / atualizar registros de fechamento no histórico consolidado
+    const novosFechamentosParaSalvar: FechamentoArmazenado[] = itens.map((item) => ({
+      id: `FECH_${item.colaboradorId}_${mesAno.replace("/", "")}`,
+      dataCriacao: agoraBR,
+      fechamento: item.fechamento,
+    }));
+
+    setFechamentosSalvos((prev) => {
+      const idsAtualizados = new Set(novosFechamentosParaSalvar.map((n) => n.id));
+      const semDuplicados = prev.filter(
+        (f) =>
+          !idsAtualizados.has(f.id) &&
+          !(f.fechamento.colaboradorId && mapaItens.has(f.fechamento.colaboradorId) && f.fechamento.mesAno === mesAno)
+      );
+      const listaFinal = [...novosFechamentosParaSalvar, ...semDuplicados];
+      localStorage.setItem("ac_gestor_fechamentos", JSON.stringify(listaFinal));
+      return listaFinal;
+    });
+
+    for (const fechSalvo of novosFechamentosParaSalvar) {
+      setDoc(doc(db, "fechamentos", fechSalvo.id), cleanForFirestore(fechSalvo)).catch(() => {});
+      fetch("/api/fechamentos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fechamento: fechSalvo.fechamento }),
+      }).catch(() => {});
+    }
+
+    showToast(
+      "sucesso",
+      "Banco de Horas Atualizado!",
+      `${itens.length} colaborador(es) fechado(s) em ${mesAno} com saldo atualizado e salvo no histórico.`
+    );
   };
 
   const handleMudarMesFechamento = (novoMesAno: string) => {
@@ -3115,6 +3272,10 @@ export default function App() {
       ? sincronizarBatidasComDias(baseDias, comprovantes, solicitacoes, colab.id, mesNum, anoNum)
       : baseDias;
     const horarioResolvido = colab ? resolverEscalaEHorarioColaborador(colab, escalas).horario : undefined;
+    const registroBancoMes = colab?.historicoBancoFechamentos?.[novoMesAno];
+    const saldoAnteriorParaMes = registroBancoMes
+      ? registroBancoMes.saldoAnteriorMinutos
+      : (colab?.saldoAnteriorBancoMinutos ?? fechamentoAtual.saldoAnteriorBancoMinutos);
 
     const recalculado = calcularFechamentoMensal(novosDias, criterios, {
       colaboradorNome: fechamentoAtual.colaboradorNome,
@@ -3122,7 +3283,7 @@ export default function App() {
       colaboradorId: fechamentoAtual.colaboradorId,
       mesAno: novoMesAno,
       salarioBase: fechamentoAtual.salarioBase,
-      saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
+      saldoAnteriorBancoMinutos: saldoAnteriorParaMes,
       horarioNominal: horarioResolvido,
     });
 
@@ -3960,6 +4121,7 @@ export default function App() {
                 {abaAtiva === "dashboard" && "Dashboard Geral"}
                 {abaAtiva === "digitalizar" && "Digitalizar Folha"}
                 {abaAtiva === "fechamento" && "Espelho & Fechamento"}
+                {abaAtiva === "relatorioMensal" && "Relatório Mensal & Banco"}
                 {abaAtiva === "historico" && "Histórico"}
                 {abaAtiva === "criterios" && "Critérios"}
                 {abaAtiva === "escalas" && "Escalas"}
@@ -4067,6 +4229,19 @@ export default function App() {
                     }`}
                   >
                     <FileText className={`w-4 h-4 ${abaAtiva === "fechamento" ? "text-white" : "text-sky-400"}`} /> Espelho & Fechamento
+                  </button>
+                  <button
+                    onClick={() => {
+                      setAbaAtiva("relatorioMensal");
+                      setSidebarAbertaMobile(false);
+                    }}
+                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center gap-3 text-left ${
+                      abaAtiva === "relatorioMensal"
+                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
+                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+                    }`}
+                  >
+                    <Wallet className={`w-4 h-4 ${abaAtiva === "relatorioMensal" ? "text-white" : "text-emerald-400"}`} /> Relatório Mensal & Banco
                   </button>
                   <button
                     onClick={() => {
@@ -4259,6 +4434,16 @@ export default function App() {
                 <FileText className={`w-4 h-4 ${abaAtiva === "fechamento" ? "text-white" : "text-sky-400"}`} /> Espelho & Fechamento
               </button>
               <button
+                onClick={() => setAbaAtiva("relatorioMensal")}
+                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
+                  abaAtiva === "relatorioMensal"
+                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
+                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+                }`}
+              >
+                <Wallet className={`w-4 h-4 ${abaAtiva === "relatorioMensal" ? "text-white" : "text-emerald-400"}`} /> Relatório Mensal & Banco
+              </button>
+              <button
                 onClick={() => setAbaAtiva("historico")}
                 className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
                   abaAtiva === "historico"
@@ -4436,6 +4621,7 @@ export default function App() {
                 {abaAtiva === "painelVisual" && "Folha de Ponto Visual (Tempo Real)"}
                 {abaAtiva === "digitalizar" && "Digitalização de Folhas de Ponto (IA)"}
                 {abaAtiva === "fechamento" && "Espelho de Ponto & Fechamento Mensal"}
+                {abaAtiva === "relatorioMensal" && "Relatório Consolidado & Banco de Horas"}
                 {abaAtiva === "historico" && "Histórico de Fechamentos"}
                 {abaAtiva === "criterios" && "Critérios de Apuração da Empresa"}
                 {abaAtiva === "escalas" && "Gestão de Escalas & Horários de Trabalho"}
@@ -4478,6 +4664,14 @@ export default function App() {
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" /> 2. Fechamento
+              </button>
+              <button
+                onClick={() => setAbaAtiva("relatorioMensal")}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                  abaAtiva === "relatorioMensal" ? "bg-sky-600 text-white font-bold" : "bg-slate-900 text-slate-400 hover:text-white"
+                }`}
+              >
+                <Wallet className="w-3.5 h-3.5 text-emerald-400" /> Relatório Mensal
               </button>
               <button
                 onClick={() => setAbaAtiva("historico")}
@@ -6063,6 +6257,13 @@ export default function App() {
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" /> Exportar CSV
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setAbaAtiva("relatorioMensal")}
+                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-bold rounded-xl border border-sky-500/30 flex items-center gap-1.5 transition-all"
+                >
+                  <Wallet className="w-3.5 h-3.5" /> Relatório Consolidado
+                </button>
               </div>
             </div>
 
@@ -6520,15 +6721,24 @@ export default function App() {
                 </p>
               </div>
 
-              <div className="relative w-full sm:w-64">
-                <Search className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
-                <input
-                  type="text"
-                  placeholder="Filtrar por nome ou mês..."
-                  value={filtroHistorico}
-                  onChange={(e) => setFiltroHistorico(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-3.5 py-2 text-xs text-white focus:outline-none focus:border-sky-500"
-                />
+              <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                <div className="relative flex-1 sm:w-64">
+                  <Search className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                  <input
+                    type="text"
+                    placeholder="Filtrar por nome ou mês..."
+                    value={filtroHistorico}
+                    onChange={(e) => setFiltroHistorico(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-3.5 py-2 text-xs text-white focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAbaAtiva("relatorioMensal")}
+                  className="px-3.5 py-2 rounded-xl bg-sky-600/15 hover:bg-sky-600/25 text-sky-300 border border-sky-500/30 text-xs font-bold flex items-center gap-1.5 transition-all whitespace-nowrap"
+                >
+                  <Wallet className="w-3.5 h-3.5" /> Relatório Consolidado
+                </button>
               </div>
             </div>
 
@@ -6618,6 +6828,30 @@ export default function App() {
               </div>
             )}
           </div>
+        )}
+
+        {/* ================= ABA: RELATÓRIO DE FECHAMENTO MENSAL & BANCO DE HORAS ================= */}
+        {abaAtiva === "relatorioMensal" && (
+          <RelatorioFechamentoMensal
+            colaboradores={colaboradores}
+            comprovantes={comprovantes}
+            solicitacoes={solicitacoes}
+            criterios={criterios}
+            mesesOpcoes={MESES_OPCOES}
+            mesInicial={mesAnoInput || obterMesAnoAtual()}
+            resolverHorarioColab={(c) => {
+              const info = resolverEscalaEHorarioColaborador(
+                colaboradores.find((col) => col.id === c.id),
+                escalas
+              );
+              return { nomeEscala: info.nomeEscala, horario: info.horario };
+            }}
+            onAbrirEspelho={(colabId, mesAno) => {
+              handlePuxarDadosFolhaVisualParaFechamento(colabId, mesAno);
+            }}
+            onAplicarAtualizacaoBanco={handleAplicarAtualizacaoBancoMensal}
+            onNotificar={(tipo, titulo, msg) => showToast(tipo, titulo, msg)}
+          />
         )}
 
         {/* ================= ABA 4: CRITÉRIOS DA EMPRESA (WHATSAPP) ================= */}

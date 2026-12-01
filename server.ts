@@ -97,6 +97,14 @@ let colaboradores: Array<{
     sabadoSaida?: string;
   };
   fotoCadastro: string;
+  historicoBancoFechamentos?: Record<string, {
+    saldoAnteriorMinutos: number;
+    bancoCreditosMinutos: number;
+    bancoDebitosMinutos: number;
+    saldoLiquidoMesMinutos: number;
+    saldoAtualizadoMinutos: number;
+    aplicadoEm: string;
+  }>;
   localPermitido?: {
     nome: string;
     lat: number;
@@ -603,6 +611,7 @@ app.put("/api/colaboradores/:id", (req, res) => {
       fotoCadastro: dados.fotoCadastro || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80",
       senha: dados.senha !== undefined ? dados.senha : "Aec2026@",
       primeiroAcesso: dados.primeiroAcesso !== undefined ? Boolean(dados.primeiroAcesso) : true,
+      historicoBancoFechamentos: dados.historicoBancoFechamentos || undefined,
     };
     colaboradores.push(novoColab);
     salvarDadosEmDisco();
@@ -631,6 +640,10 @@ app.put("/api/colaboradores/:id", (req, res) => {
     fotoCadastro: dados.fotoCadastro !== undefined ? dados.fotoCadastro : colabExistente.fotoCadastro,
     senha: dados.senha !== undefined ? dados.senha : colabExistente.senha,
     primeiroAcesso: dados.primeiroAcesso !== undefined ? Boolean(dados.primeiroAcesso) : colabExistente.primeiroAcesso,
+    historicoBancoFechamentos:
+      dados.historicoBancoFechamentos !== undefined
+        ? dados.historicoBancoFechamentos
+        : colabExistente.historicoBancoFechamentos,
   };
 
   salvarDadosEmDisco();
