@@ -62,6 +62,7 @@ interface PainelFolhaVisualProps {
   comprovantes: any[];
   solicitacoes: any[];
   userRole?: "admin" | "funcionario" | "escolha";
+  resolverHorarioColab?: (colab: ColaboradorVisual) => any;
   onShowToast?: (tipo: "sucesso" | "erro" | "aviso", titulo: string, msg: string, acao?: { rotulo: string; onClick: () => void }) => void;
   onVoltar?: () => void;
 }
@@ -73,6 +74,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
   comprovantes,
   solicitacoes,
   userRole,
+  resolverHorarioColab,
   onShowToast,
   onVoltar,
 }) => {
@@ -199,13 +201,17 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
     }
 
     const mesAnoStr = `${String(mes).padStart(2, "0")}/${ano}`;
+    const horarioResolvido = resolverHorarioColab
+      ? resolverHorarioColab(colaboradorAtual)
+      : colaboradorAtual.horarioTrabalho;
+
     const saldoAnteriorAuto = calcularSaldoAnteriorAutomaticoParaMes({
       colaborador: colaboradorAtual,
       mesAnoAlvo: mesAnoStr,
       criterios,
       comprovantes,
       solicitacoes,
-      horarioNominal: colaboradorAtual.horarioTrabalho,
+      horarioNominal: horarioResolvido,
     });
 
     return calcularFechamentoMensal(diasFolha, criterios, {
@@ -215,9 +221,9 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       mesAno: mesAnoStr,
       salarioBase: colaboradorAtual.salarioBase,
       saldoAnteriorBancoMinutos: saldoAnteriorAuto,
-      horarioNominal: colaboradorAtual.horarioTrabalho,
+      horarioNominal: horarioResolvido,
     });
-  }, [diasFolha, colaboradorAtual, mes, ano, criterios, comprovantes, solicitacoes]);
+  }, [diasFolha, colaboradorAtual, mes, ano, criterios, comprovantes, solicitacoes, resolverHorarioColab]);
 
   // Zerar todas as batidas da folha do mês atual
   const handleZerarBatidasMes = async () => {
@@ -587,44 +593,88 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
     }
   };
 
-  // Cálculo individual do dia para coluna TOTAL e EXTRAS
+  // Cálculo individual do dia para colunas TOTAL e EXTRAS obedecendo os critérios gerais da empresa
   const calcularValoresLinha = (d: BatidaDia) => {
     const obs = (d.observacao || "").toLowerCase();
     const ehAtestado = obs.includes("atestado") || obs.includes("médico") || obs.includes("abonado");
-
-    if (ehAtestado) {
-      return {
-        totalStr: "Abonado",
-        extrasStr: "00:00",
-        ehAtestado: true,
-      };
-    }
+    const ehAtestadoParcial = ehAtestado && obs.includes("parcial");
 
     const durManha = calcularDuracaoMinutos(d.entrada1, d.saida1);
     const durTarde = calcularDuracaoMinutos(d.entrada2, d.saida2);
     const durNoite = (d.entrada3 && d.saida3) ? calcularDuracaoMinutos(d.entrada3, d.saida3) : 0;
-    const totalMin = durManha + durTarde + durNoite;
+    const totalMin = d.minutosTrabalhados !== undefined ? d.minutosTrabalhados : durManha + durTarde + durNoite;
 
-    // Jornada padrão (8h = 480min)
-    const jornadaPadrao = 480;
-    let extraMin = 0;
-    if (totalMin > jornadaPadrao) {
-      extraMin = totalMin - jornadaPadrao;
+    const bhCred = d.minutosBancoCredito || 0;
+    const bhDeb = d.minutosBancoDebito || 0;
+    const he50 = d.minutosHE50 || 0;
+    const he100 = d.minutosHE100 || 0;
+    const almocoSuprimido = d.minutosAlmocoSuprimido || 0;
+    const noturno = d.minutosNoturnos || 0;
+    const extrasPositivasMin = bhCred + he50 + he100;
+
+    // Monta etiquetas resumidas das rubricas aplicadas pelos critérios da empresa
+    const tagsCriterios: { texto: string; cor: "bh" | "he50" | "he100" | "deb" | "not" }[] = [];
+    if (bhCred > 0) tagsCriterios.push({ texto: `BH +${minutosParaHora(bhCred)}`, cor: "bh" });
+    if (he50 > 0) {
+      tagsCriterios.push({
+        texto: almocoSuprimido > 0 && almocoSuprimido === he50
+          ? `50% ${minutosParaHora(he50)} (Alm)`
+          : `50% ${minutosParaHora(he50)}`,
+        cor: "he50",
+      });
+    }
+    if (he100 > 0) tagsCriterios.push({ texto: `100% ${minutosParaHora(he100)}`, cor: "he100" });
+    if (bhDeb > 0 && extrasPositivasMin === 0) {
+      tagsCriterios.push({ texto: totalMin === 0 ? "Falta BH" : "Déb. BH", cor: "deb" });
+    }
+    if (noturno > 0) tagsCriterios.push({ texto: `Not ${minutosParaHora(noturno)}`, cor: "not" });
+
+    if (ehAtestado) {
+      return {
+        totalStr: ehAtestadoParcial && totalMin > 0 ? minutosParaHora(totalMin) : "Abonado",
+        extrasStr: extrasPositivasMin > 0 ? `+${minutosParaHora(extrasPositivasMin)}` : "00:00",
+        extrasNegativo: false,
+        ehAtestado: true,
+        ehAtestadoParcial,
+        ehFalta: false,
+        tagsCriterios,
+        resumoCompacto: tagsCriterios.map((t) => t.texto).join(" | "),
+      };
+    }
+
+    const ehFalta = totalMin === 0 && bhDeb > 0;
+
+    let extrasStr = "";
+    let extrasNegativo = false;
+    if (extrasPositivasMin > 0) {
+      extrasStr = `+${minutosParaHora(extrasPositivasMin)}`;
+    } else if (bhDeb > 0) {
+      extrasStr = `-${minutosParaHora(bhDeb)}`;
+      extrasNegativo = true;
+    } else if (totalMin > 0) {
+      extrasStr = "00:00";
     }
 
     return {
-      totalStr: totalMin > 0 ? minutosParaHora(totalMin) : "",
-      extrasStr: extraMin > 0 ? minutosParaHora(extraMin) : (totalMin > 0 ? "00:00" : ""),
+      totalStr: totalMin > 0 ? minutosParaHora(totalMin) : (ehFalta ? "Falta" : (d.ehFeriado ? "Feriado" : "")),
+      extrasStr,
+      extrasNegativo,
       ehAtestado: false,
+      ehAtestadoParcial: false,
+      ehFalta,
+      tagsCriterios,
+      resumoCompacto: tagsCriterios.map((t) => t.texto).join(" | "),
     };
   };
 
   // Total de horas trabalhadas no mês formatado como na imagem: "16:43:00"
   const totalHorasTrabalhadasTop = formatarHorasExtensoComSegundos(resumoMes.totalHorasTrabalhadasMinutos);
-  // Total de extras/banco do mês formatado como na imagem: "00:43:00"
-  const totalExtrasTop = formatarHorasExtensoComSegundos(
-    (resumoMes.totalHE50Minutos || 0) + (resumoMes.bancoCreditosMesMinutos || 0)
-  );
+  // Total de extras/banco do mês (Banco Crédito + HE 50% + HE 100%) segundo critérios gerais da empresa
+  const totalExtrasPositivasMesMinutos =
+    (resumoMes.bancoCreditosMesMinutos || 0) +
+    (resumoMes.totalHE50Minutos || 0) +
+    (resumoMes.totalHE100Minutos || 0);
+  const totalExtrasTop = formatarHorasExtensoComSegundos(totalExtrasPositivasMesMinutos);
 
   // Nome do mês por extenso em português
   const nomesMeses = [
@@ -701,29 +751,50 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
     docPdf.text("Banco/HE", 174.5, y + 4.5, { align: "center" });
     y += 6;
 
-    // Linhas
-    diasFolha.forEach((d) => {
+    // Linhas (usando resumoMes.dias já apurado com os critérios gerais da empresa)
+    const diasParaRender = resumoMes.dias.length > 0 ? resumoMes.dias : diasFolha;
+    diasParaRender.forEach((d) => {
       if (y > 275) {
         docPdf.addPage();
         y = 15;
       }
 
-      const { totalStr, extrasStr } = calcularValoresLinha(d);
+      const { totalStr, extrasStr, extrasNegativo, ehAtestado, resumoCompacto } = calcularValoresLinha(d);
       const dataStr = `${String(d.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
 
       docPdf.setFont("helvetica", "normal");
+      docPdf.setTextColor(0, 0, 0);
       docPdf.setFontSize(7.5);
       docPdf.text(dataStr, 26, y + 4, { align: "center" });
-      docPdf.text(d.entrada1 || "-", 42, y + 4, { align: "center" });
-      docPdf.text(d.saida1 || "-", 60, y + 4, { align: "center" });
-      docPdf.text(d.entrada2 || "-", 78, y + 4, { align: "center" });
-      docPdf.text(d.saida2 || "-", 96, y + 4, { align: "center" });
-      docPdf.text(d.entrada3 || "-", 114, y + 4, { align: "center" });
-      docPdf.text(d.saida3 || "-", 132, y + 4, { align: "center" });
+
+      if (ehAtestado && !d.entrada1 && !d.saida1 && !d.entrada2 && !d.saida2) {
+        docPdf.setFont("helvetica", "bold");
+        docPdf.setTextColor(5, 150, 105);
+        docPdf.text("Atestado Médico - Dia Abonado Integralmente", 86, y + 4, { align: "center" });
+        docPdf.setTextColor(0, 0, 0);
+      } else {
+        docPdf.text(d.entrada1 || "-", 42, y + 4, { align: "center" });
+        docPdf.text(d.saida1 || "-", 60, y + 4, { align: "center" });
+        docPdf.text(d.entrada2 || "-", 78, y + 4, { align: "center" });
+        docPdf.text(d.saida2 || "-", 96, y + 4, { align: "center" });
+        docPdf.text(d.entrada3 || "-", 114, y + 4, { align: "center" });
+        docPdf.text(d.saida3 || "-", 132, y + 4, { align: "center" });
+      }
 
       docPdf.setFont("helvetica", "bold");
+      docPdf.setTextColor(0, 0, 0);
       docPdf.text(totalStr || "-", 149.5, y + 4, { align: "center" });
-      docPdf.text(extrasStr || "-", 174.5, y + 4, { align: "center" });
+
+      if (extrasNegativo) {
+        docPdf.setTextColor(190, 18, 60);
+      } else if (extrasStr.startsWith("+")) {
+        docPdf.setTextColor(5, 120, 85);
+      }
+      const extrasPdfTexto = resumoCompacto && extrasStr
+        ? `${extrasStr}`
+        : (extrasStr || "-");
+      docPdf.text(extrasPdfTexto, 174.5, y + 4, { align: "center" });
+      docPdf.setTextColor(0, 0, 0);
 
       docPdf.setDrawColor(200, 200, 200);
       docPdf.line(14, y + 5.5, 196, y + 5.5);
@@ -911,12 +982,43 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
 
               {/* Box Pêssego: EXTRAS / BANCO */}
               <div
-                className="w-24 sm:w-28 py-1 px-2 border-2 border-l-0 border-black text-center font-bold text-xs sm:text-sm bg-[#FCEFD2] text-black shadow-inner"
-                title="Total de Horas Extras e Banco do Mês"
+                className="w-28 sm:w-32 py-1 px-2 border-2 border-l-0 border-black text-center font-bold text-xs sm:text-sm bg-[#FCEFD2] text-black shadow-inner"
+                title={`Banco Créd: +${minutosParaHora(resumoMes.bancoCreditosMesMinutos)} | HE 50%: ${minutosParaHora(resumoMes.totalHE50Minutos)} | HE 100%: ${minutosParaHora(resumoMes.totalHE100Minutos)}`}
               >
                 {totalExtrasTop}
               </div>
             </div>
+          </div>
+
+          {/* FAIXA COMPACTA DE CRITÉRIOS APLICADOS NO MÊS */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-gray-100 border border-gray-300 text-[11px] font-medium text-gray-800">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>
+                <strong>Banco Créd:</strong>{" "}
+                <span className="text-emerald-800 font-bold">+{minutosParaHora(resumoMes.bancoCreditosMesMinutos || 0)}</span>
+              </span>
+              <span>
+                <strong>Banco Déb:</strong>{" "}
+                <span className="text-rose-700 font-bold">-{minutosParaHora(resumoMes.bancoDebitosMesMinutos || 0)}</span>
+              </span>
+              <span>
+                <strong>HE 50%:</strong>{" "}
+                <span className="text-sky-800 font-bold">{minutosParaHora(resumoMes.totalHE50Minutos || 0)}</span>
+              </span>
+              <span>
+                <strong>HE 100%:</strong>{" "}
+                <span className="text-amber-800 font-bold">{minutosParaHora(resumoMes.totalHE100Minutos || 0)}</span>
+              </span>
+              {(resumoMes.totalAdicionalNoturnoMinutos || 0) > 0 && (
+                <span>
+                  <strong>Noturno:</strong>{" "}
+                  <span className="text-indigo-800 font-bold">{minutosParaHora(resumoMes.totalAdicionalNoturnoMinutos || 0)}</span>
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] text-gray-600">
+              Critérios: Tol. {criterios.toleranciaMinutos}m • BH máx {Math.round(criterios.limiteDiarioBancoMinutos / 60)}h/dia • Almoço mín {criterios.minimoIntervaloAlmocoMinutos}m
+            </span>
           </div>
 
           {/* TABELA PRINCIPAL DA FOLHA DE PONTO */}
@@ -966,7 +1068,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
 
                   {/* EXTRAS (Cabeçalho da coluna) */}
                   <th
-                    className="py-1 px-2 text-xs font-black uppercase bg-[#FCEFD2] text-black w-24 sm:w-28"
+                    className="py-1 px-2 text-xs font-black uppercase bg-[#FCEFD2] text-black w-28 sm:w-32"
                   >
                     EXTRAS
                   </th>
@@ -1006,8 +1108,21 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
 
               {/* CORPO DA TABELA: 1 LINHA PARA CADA DIA DO MÊS (1 a 31) */}
               <tbody className="divide-y divide-black text-xs font-medium">
-                {diasFolha.map((d) => {
-                  const { totalStr, extrasStr, ehAtestado } = calcularValoresLinha(d);
+                {(resumoMes.dias.length > 0 ? resumoMes.dias : diasFolha).map((d) => {
+                  const {
+                    totalStr,
+                    extrasStr,
+                    extrasNegativo,
+                    ehAtestado,
+                    ehAtestadoParcial,
+                    ehFalta,
+                    tagsCriterios,
+                    resumoCompacto,
+                  } = calcularValoresLinha(d);
+                  const ehAtestadoComBatidas =
+                    ehAtestado &&
+                    ehAtestadoParcial &&
+                    Boolean(d.entrada1 || d.saida1 || d.entrada2 || d.saida2 || d.entrada3 || d.saida3);
                   const dataFormatada = `${String(d.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
                   const ehHoje =
                     new Date().getDate() === d.dia &&
@@ -1046,6 +1161,8 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                           ? "Visualização de ponto (Edição manual restrita ao Administrador / DP)"
                           : ehAtestado
                           ? "Dia abonado por atestado médico (Clique para ver/editar)"
+                          : resumoCompacto
+                          ? `Critérios do dia: ${resumoCompacto}`
                           : "Clique na linha para editar horários deste dia"
                       }
                     >
@@ -1062,15 +1179,17 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                         </div>
                       </td>
 
-                      {/* SE FOR ATESTADO MÉDICO: EXIBE FAIXA DE ABONO INTEGRAL */}
-                      {ehAtestado ? (
+                      {/* SE FOR ATESTADO MÉDICO INTEGRAL (SEM BATIDAS): EXIBE FAIXA DE ABONO INTEGRAL */}
+                      {ehAtestado && !ehAtestadoComBatidas ? (
                         <td
                           colSpan={6}
                           className="border-r-2 border-black py-1.5 px-3 bg-emerald-50 text-emerald-950 font-bold text-xs tracking-wide"
                         >
                           <div className="flex items-center justify-center gap-2">
                             <HeartPulse className="w-4 h-4 text-emerald-600 inline" />
-                            <span>🏥 Atestado Médico — Dia Abonado Integralmente (Sem Débito no Banco)</span>
+                            <span>
+                              🏥 {ehAtestadoParcial ? "Atestado Parcial / Consulta — Abonado (Sem Débito no Banco)" : "Atestado Médico — Dia Abonado Integralmente (Sem Débito no Banco)"}
+                            </span>
                           </div>
                         </td>
                       ) : (
@@ -1125,16 +1244,57 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
 
                       {/* TOTAL: COLUNA COM FUNDO AZUL SUAVE #D9E8F5 (OU VERDE SE ABONADO) */}
                       <td className={`border-r-2 border-black py-1 px-2 font-mono font-bold text-center ${
-                        ehAtestado ? "bg-emerald-100 text-emerald-950" : "bg-[#D9E8F5] text-black"
+                        ehAtestado
+                          ? "bg-emerald-100 text-emerald-950"
+                          : ehFalta
+                          ? "bg-rose-50 text-rose-700"
+                          : d.ehFeriado
+                          ? "bg-amber-50 text-amber-800"
+                          : "bg-[#D9E8F5] text-black"
                       }`}>
-                        {totalStr}
+                        <div className="leading-tight">
+                          <div>{totalStr}</div>
+                          {ehAtestadoParcial && totalStr !== "Abonado" && (
+                            <div className="text-[9px] font-sans font-bold text-emerald-800">
+                              Atest. Parcial
+                            </div>
+                          )}
+                        </div>
                       </td>
 
-                      {/* EXTRAS: COLUNA COM FUNDO PÊSSEGO/ÂMBAR #FCEFD2 (OU VERDE SE ABONADO) */}
-                      <td className={`py-1 px-2 font-mono font-bold text-center ${
-                        ehAtestado ? "bg-emerald-50 text-emerald-950" : "bg-[#FCEFD2] text-black"
+                      {/* EXTRAS: COLUNA COM FUNDO PÊSSEGO/ÂMBAR #FCEFD2 OBEDECENDO OS CRITÉRIOS GERAIS */}
+                      <td className={`py-1 px-1.5 font-mono font-bold text-center ${
+                        ehAtestado
+                          ? "bg-emerald-50 text-emerald-950"
+                          : extrasNegativo
+                          ? "bg-rose-50 text-rose-800"
+                          : "bg-[#FCEFD2] text-black"
                       }`}>
-                        {extrasStr}
+                        <div className="leading-tight">
+                          <div>{extrasStr}</div>
+                          {tagsCriterios.length > 0 && (
+                            <div className="flex flex-wrap items-center justify-center gap-0.5 mt-0.5 font-sans">
+                              {tagsCriterios.map((tag, i) => (
+                                <span
+                                  key={i}
+                                  className={`px-1 py-0 text-[9px] leading-tight font-bold rounded border ${
+                                    tag.cor === "bh"
+                                      ? "bg-emerald-100 text-emerald-900 border-emerald-300"
+                                      : tag.cor === "he50"
+                                      ? "bg-sky-100 text-sky-900 border-sky-300"
+                                      : tag.cor === "he100"
+                                      ? "bg-amber-200 text-amber-950 border-amber-400"
+                                      : tag.cor === "not"
+                                      ? "bg-indigo-100 text-indigo-900 border-indigo-300"
+                                      : "bg-rose-100 text-rose-900 border-rose-300"
+                                  }`}
+                                >
+                                  {tag.texto}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

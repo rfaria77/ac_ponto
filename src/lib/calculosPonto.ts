@@ -666,7 +666,7 @@ export function sincronizarBatidasComDias(
   // 3. Ajustes Manuais do DP/Admin (sempre prevalecem sobre batidas e solicitações anteriores)
   compsColabMes.filter(ehManual).forEach(aplicarComprovante);
 
-  // 4. Atestados Médicos aprovados (abono integral)
+  // 4. Atestados Médicos aprovados (integral ou parcial)
   solicitacoes.forEach((atest) => {
     if (atest.colaboradorId !== colaboradorId) return;
     if (atest.status !== "Aprovado" && atest.status !== "Abonado") return;
@@ -681,18 +681,25 @@ export function sincronizarBatidasComDias(
 
     if (mesAtest !== mes || anoAtest !== ano) return;
 
-    const qtdDias = Number(atest.diasAfastamento) || 1;
+    const tipoLower = String(atest.tipo || "").toLowerCase();
+    const ehParcial = tipoLower.includes("parcial") || atest.tipoAtestado === "parcial";
+
+    const qtdDias = ehParcial ? 1 : Number(atest.diasAfastamento) || 1;
     for (let i = 0; i < qtdDias; i++) {
       const diaAlvo = diaIni + i;
       const idx = novosDias.findIndex((d) => d.dia === diaAlvo);
       if (idx !== -1) {
-        novosDias[idx].observacao = "Atestado Médico (Abonado)";
-        novosDias[idx].entrada1 = "";
-        novosDias[idx].saida1 = "";
-        novosDias[idx].entrada2 = "";
-        novosDias[idx].saida2 = "";
-        novosDias[idx].entrada3 = "";
-        novosDias[idx].saida3 = "";
+        if (ehParcial) {
+          novosDias[idx].observacao = "Atestado Parcial / Consulta (Abonado)";
+        } else {
+          novosDias[idx].observacao = "Atestado Médico (Dia Integral Abonado)";
+          novosDias[idx].entrada1 = "";
+          novosDias[idx].saida1 = "";
+          novosDias[idx].entrada2 = "";
+          novosDias[idx].saida2 = "";
+          novosDias[idx].entrada3 = "";
+          novosDias[idx].saida3 = "";
+        }
       }
     }
   });

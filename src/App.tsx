@@ -481,7 +481,8 @@ export interface SolicitacaoAjuste {
   colaboradorId: string;
   colaboradorNome: string;
   colaboradorCargo: string;
-  tipo: "Atestado Médico" | "Esquecimento de Ponto" | "Serviço Externo / Outros";
+  tipo: "Atestado Médico" | "Atestado Parcial" | "Esquecimento de Ponto" | "Serviço Externo / Outros";
+  tipoAtestado?: "integral" | "parcial";
   dataOcorrencia: string;
   horarioSugerido?: string;
   campoBatida?: "entrada1" | "saida1" | "entrada2" | "saida2";
@@ -990,7 +991,28 @@ export default function App() {
       colab.id,
       mes,
       ano
-    );
+    ).map((diaSinc) => {
+      const prevDia = fechamentoAtual.dias.find((p) => p.dia === diaSinc.dia);
+      if (!prevDia) return diaSinc;
+
+      const prevObs = (prevDia.observacao || "").trim();
+      const prevObsLower = prevObs.toLowerCase();
+      const sincObsLower = (diaSinc.observacao || "").trim().toLowerCase();
+      const sincEhPadrao = sincObsLower === "" || sincObsLower === "normal" || sincObsLower === "folga" || sincObsLower === "dsr";
+      const prevEhManualNaoAtestado =
+        prevObs !== "" &&
+        prevObsLower !== "normal" &&
+        prevObsLower !== "folga" &&
+        prevObsLower !== "dsr" &&
+        !prevObsLower.includes("atestado") &&
+        !prevObsLower.includes("médico");
+
+      return {
+        ...diaSinc,
+        ehFeriado: diaSinc.ehFeriado || prevDia.ehFeriado,
+        observacao: sincEhPadrao && prevEhManualNaoAtestado ? prevObs : diaSinc.observacao,
+      };
+    });
 
     const { horario: horarioResolvido } = resolverEscalaEHorarioColaborador(colab, escalas);
     const saldoAnteriorAuto = calcularSaldoAnteriorAutomaticoParaMes({
@@ -1017,6 +1039,7 @@ export default function App() {
     // Só atualiza se houver mudança real (evita loop infinito se a referência mudar mas os dados não)
     if (
       JSON.stringify(novoFechamento.dias) !== JSON.stringify(fechamentoAtual.dias) ||
+      novoFechamento.diasAtestado !== fechamentoAtual.diasAtestado ||
       novoFechamento.saldoAnteriorBancoMinutos !== fechamentoAtual.saldoAnteriorBancoMinutos ||
       novoFechamento.saldoAcumuladoFinalMinutos !== fechamentoAtual.saldoAcumuladoFinalMinutos ||
       novoFechamento.totalHorasTrabalhadasMinutos !== fechamentoAtual.totalHorasTrabalhadasMinutos
@@ -3042,6 +3065,222 @@ export default function App() {
     showToast("sucesso", "Exemplo Carregado", "Folha de ponto de exemplo carregada e apurada conforme as regras.");
   };
 
+  const solicitacaoAtestadoCobreDia = (s: SolicitacaoAjuste, colabId: string, dataStr: string): boolean => {
+    if (s.colaboradorId !== colabId) return false;
+    const statusStr = String(s.status || "");
+    if (statusStr !== "Aprovado" && statusStr !== "Abonado") return false;
+    if (!s.tipo?.toLowerCase().includes("atestado")) return false;
+    const dataNorm = normalizarDataParaDDMMYYYY(s.dataOcorrencia || "");
+    if (dataNorm === dataStr) return true;
+    const pAtest = dataNorm.split("/");
+    const pAlvo = dataStr.split("/");
+    if (pAtest.length !== 3 || pAlvo.length !== 3) return false;
+    if (pAtest[1] !== pAlvo[1] || pAtest[2] !== pAlvo[2]) return false;
+    const diaIni = parseInt(pAtest[0], 10);
+    const diaAlvo = parseInt(pAlvo[0], 10);
+    const ehParcial = String(s.tipo || "").toLowerCase().includes("parcial") || s.tipoAtestado === "parcial";
+    const qtdDias = ehParcial ? 1 : Number(s.diasAfastamento) || 1;
+    return diaAlvo >= diaIni && diaAlvo < diaIni + qtdDias;
+  };
+
+  const handleAplicarAtestadoEspelho = async (index: number, modo: "dia" | "parcial" | "limpar") => {
+    if (!fechamentoAtual) return;
+    const diaAlvo = fechamentoAtual.dias[index];
+    if (!diaAlvo) return;
+
+    const novosDias = [...fechamentoAtual.dias];
+    if (modo === "dia") {
+      novosDias[index] = {
+        ...diaAlvo,
+        observacao: "Atestado Médico (Dia Integral Abonado)",
+        entrada1: "",
+        saida1: "",
+        entrada2: "",
+        saida2: "",
+        entrada3: "",
+        saida3: "",
+      };
+    } else if (modo === "parcial") {
+      novosDias[index] = {
+        ...diaAlvo,
+        observacao: "Atestado Parcial / Consulta (Abonado)",
+      };
+    } else {
+      novosDias[index] = {
+        ...diaAlvo,
+        observacao: "",
+      };
+    }
+
+    const colab = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId) || colaboradores[0];
+    const horarioResolvidoEdit = colab ? resolverEscalaEHorarioColaborador(colab, escalas).horario : undefined;
+    const recalculado = calcularFechamentoMensal(novosDias, criterios, {
+      colaboradorNome: fechamentoAtual.colaboradorNome,
+      colaboradorCargo: fechamentoAtual.colaboradorCargo,
+      colaboradorId: fechamentoAtual.colaboradorId,
+      mesAno: fechamentoAtual.mesAno,
+      salarioBase: fechamentoAtual.salarioBase,
+      saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
+      horarioNominal: horarioResolvidoEdit,
+    });
+
+    setFechamentoAtual(recalculado);
+
+    if (!colab) return;
+    const dataStr = diaAlvo.dataStr;
+
+    const atestadosDoDia = solicitacoes.filter((s) => {
+      if (s.colaboradorId !== colab.id) return false;
+      if (!s.tipo?.toLowerCase().includes("atestado")) return false;
+      const dataNorm = normalizarDataParaDDMMYYYY(s.dataOcorrencia || "");
+      return dataNorm === dataStr || solicitacaoAtestadoCobreDia(s, colab.id, dataStr);
+    });
+
+    if (modo === "limpar") {
+      const idsParaRemover = new Set(
+        atestadosDoDia
+          .filter((s) => (Number(s.diasAfastamento) || 1) <= 1 || normalizarDataParaDDMMYYYY(s.dataOcorrencia || "") === dataStr)
+          .map((s) => s.id)
+      );
+
+      if (idsParaRemover.size > 0) {
+        const solicsAtualizadas = solicitacoes.filter((s) => !idsParaRemover.has(s.id));
+        setSolicitacoes(solicsAtualizadas);
+        localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(solicsAtualizadas));
+        for (const idRemover of idsParaRemover) {
+          deleteDoc(doc(db, "solicitacoes_ajustes", idRemover)).catch(() => {});
+          fetch(`/api/solicitacoes/${idRemover}`, { method: "DELETE" }).catch(() => {});
+        }
+      }
+      showToast("aviso", "Observação Removida", `O registro de atestado/observação do dia ${dataStr} foi limpo.`);
+      return;
+    }
+
+    const idsAntigosDoDia = new Set(
+      atestadosDoDia
+        .filter((s) => normalizarDataParaDDMMYYYY(s.dataOcorrencia || "") === dataStr)
+        .map((s) => s.id)
+    );
+    for (const idAntigo of idsAntigosDoDia) {
+      deleteDoc(doc(db, "solicitacoes_ajustes", idAntigo)).catch(() => {});
+      fetch(`/api/solicitacoes/${idAntigo}`, { method: "DELETE" }).catch(() => {});
+    }
+
+    const ehIntegral = modo === "dia";
+    const novoAtestado: SolicitacaoAjuste = {
+      id: `${ehIntegral ? "ATEST_DIA" : "ATEST_PARC"}_${diaAlvo.dia}_${colab.id}_${Date.now()}`,
+      colaboradorId: colab.id,
+      colaboradorNome: colab.nome,
+      colaboradorCargo: colab.cargo || "Colaborador",
+      tipo: ehIntegral ? "Atestado Médico" : "Atestado Parcial",
+      tipoAtestado: ehIntegral ? "integral" : "parcial",
+      dataOcorrencia: dataStr,
+      descricaoJustificativa: ehIntegral
+        ? "Atestado Médico (Dia Integral Abonado) lançado no Espelho & Fechamento"
+        : "Atestado Parcial / Consulta (Abonado) lançado no Espelho & Fechamento",
+      diasAfastamento: 1,
+      status: "Aprovado",
+      dataSolicitacao: new Date().toLocaleString("pt-BR"),
+      dataAprovacao: new Date().toLocaleString("pt-BR"),
+      aprovadoPor: "Administrador DP",
+    };
+
+    const solicsSemAntigos = solicitacoes.filter((s) => !idsAntigosDoDia.has(s.id));
+    const solicsAtualizadas = [novoAtestado, ...solicsSemAntigos];
+    setSolicitacoes(solicsAtualizadas);
+    localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(solicsAtualizadas));
+
+    setDoc(doc(db, "solicitacoes_ajustes", novoAtestado.id), cleanForFirestore(novoAtestado)).catch((err) => {
+      console.warn("Erro ao salvar atestado no Firestore:", err);
+    });
+    fetch("/api/solicitacoes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(novoAtestado),
+    }).catch(() => {});
+
+    if (ehIntegral) {
+      const compsDoDia = comprovantes.filter(
+        (c) => c.colaboradorId === colab.id && normalizarDataParaDDMMYYYY(c.data || "") === dataStr
+      );
+      if (compsDoDia.length > 0) {
+        const compsIds = new Set(compsDoDia.map((c) => c.id));
+        const compsRestantes = comprovantes.filter((c) => !compsIds.has(c.id));
+        setComprovantes(compsRestantes);
+        localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(compsRestantes));
+        for (const comp of compsDoDia) {
+          deleteDoc(doc(db, "comprovantes_ponto", comp.id)).catch(() => {});
+        }
+      }
+    }
+
+    showToast(
+      "sucesso",
+      ehIntegral ? "Atestado Dia Aplicado" : "Atestado Parcial Aplicado",
+      `Dia ${String(diaAlvo.dia).padStart(2, "0")} (${dataStr}) registrado no espelho e na folha de ${colab.nome}.`
+    );
+  };
+
+  const handlePersistirObservacaoAtestadoBlur = (index: number) => {
+    if (!fechamentoAtual) return;
+    const diaAlvo = fechamentoAtual.dias[index];
+    if (!diaAlvo) return;
+    const colab = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId);
+    if (!colab) return;
+
+    const obsTexto = (diaAlvo.observacao || "").trim();
+    const obsLower = obsTexto.toLowerCase();
+    const indicaAtestado = obsLower.includes("atestado") || obsLower.includes("médico");
+    const dataStr = diaAlvo.dataStr;
+
+    const atestadosExatos = solicitacoes.filter(
+      (s) =>
+        s.colaboradorId === colab.id &&
+        s.tipo?.toLowerCase().includes("atestado") &&
+        normalizarDataParaDDMMYYYY(s.dataOcorrencia || "") === dataStr
+    );
+
+    if (indicaAtestado) {
+      const jaCoberto = solicitacoes.some((s) => solicitacaoAtestadoCobreDia(s, colab.id, dataStr));
+      if (!jaCoberto) {
+        const ehParcial = obsLower.includes("parcial") || obsLower.includes("consulta");
+        const novoAtestado: SolicitacaoAjuste = {
+          id: `${ehParcial ? "ATEST_PARC" : "ATEST_DIA"}_${diaAlvo.dia}_${colab.id}_${Date.now()}`,
+          colaboradorId: colab.id,
+          colaboradorNome: colab.nome,
+          colaboradorCargo: colab.cargo || "Colaborador",
+          tipo: ehParcial ? "Atestado Parcial" : "Atestado Médico",
+          tipoAtestado: ehParcial ? "parcial" : "integral",
+          dataOcorrencia: dataStr,
+          descricaoJustificativa: obsTexto || "Atestado Médico lançado manualmente no Espelho & Fechamento",
+          diasAfastamento: 1,
+          status: "Aprovado",
+          dataSolicitacao: new Date().toLocaleString("pt-BR"),
+          dataAprovacao: new Date().toLocaleString("pt-BR"),
+          aprovadoPor: "Administrador DP",
+        };
+        const atualizadas = [novoAtestado, ...solicitacoes];
+        setSolicitacoes(atualizadas);
+        localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
+        setDoc(doc(db, "solicitacoes_ajustes", novoAtestado.id), cleanForFirestore(novoAtestado)).catch(() => {});
+        fetch("/api/solicitacoes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(novoAtestado),
+        }).catch(() => {});
+      }
+    } else if (obsTexto === "" && atestadosExatos.length > 0) {
+      const idsRemover = new Set(atestadosExatos.map((s) => s.id));
+      const atualizadas = solicitacoes.filter((s) => !idsRemover.has(s.id));
+      setSolicitacoes(atualizadas);
+      localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
+      for (const s of atestadosExatos) {
+        deleteDoc(doc(db, "solicitacoes_ajustes", s.id)).catch(() => {});
+        fetch(`/api/solicitacoes/${s.id}`, { method: "DELETE" }).catch(() => {});
+      }
+    }
+  };
+
   const handleAtualizarBatidaDia = async (index: number, campo: keyof BatidaDia, valor: any) => {
     if (!fechamentoAtual) return;
     const novosDias = [...fechamentoAtual.dias];
@@ -3131,11 +3370,75 @@ export default function App() {
   const handleSalvarFechamento = async () => {
     if (!fechamentoAtual) return;
     try {
+      const colab = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId);
+      const horarioResolvido = colab ? resolverEscalaEHorarioColaborador(colab, escalas).horario : undefined;
+
+      // Garantir que todos os dias marcados com Atestado na grade estejam persistidos em solicitacoes_ajustes
+      let solicsAtualizadas = [...solicitacoes];
+      let houveNovoAtestado = false;
+      const novosAtestadosParaPersistir: SolicitacaoAjuste[] = [];
+
+      if (colab) {
+        fechamentoAtual.dias.forEach((d) => {
+          const obsLower = (d.observacao || "").toLowerCase();
+          const ehAtest = obsLower.includes("atestado") || obsLower.includes("médico");
+          if (!ehAtest) return;
+
+          const jaExiste = solicsAtualizadas.some((s) => solicitacaoAtestadoCobreDia(s, colab.id, d.dataStr));
+          if (!jaExiste) {
+            const ehParcial = obsLower.includes("parcial") || obsLower.includes("consulta");
+            const novoAtest: SolicitacaoAjuste = {
+              id: `${ehParcial ? "ATEST_PARC" : "ATEST_DIA"}_${d.dia}_${colab.id}_${Date.now()}_${d.dia}`,
+              colaboradorId: colab.id,
+              colaboradorNome: colab.nome,
+              colaboradorCargo: colab.cargo || "Colaborador",
+              tipo: ehParcial ? "Atestado Parcial" : "Atestado Médico",
+              tipoAtestado: ehParcial ? "parcial" : "integral",
+              dataOcorrencia: d.dataStr,
+              descricaoJustificativa: (d.observacao || "").trim() || "Atestado Médico lançado no Espelho & Fechamento",
+              diasAfastamento: 1,
+              status: "Aprovado",
+              dataSolicitacao: new Date().toLocaleString("pt-BR"),
+              dataAprovacao: new Date().toLocaleString("pt-BR"),
+              aprovadoPor: "Administrador DP",
+            };
+            solicsAtualizadas = [novoAtest, ...solicsAtualizadas];
+            novosAtestadosParaPersistir.push(novoAtest);
+            houveNovoAtestado = true;
+          }
+        });
+      }
+
+      if (houveNovoAtestado) {
+        setSolicitacoes(solicsAtualizadas);
+        localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(solicsAtualizadas));
+        for (const novoAtest of novosAtestadosParaPersistir) {
+          setDoc(doc(db, "solicitacoes_ajustes", novoAtest.id), cleanForFirestore(novoAtest)).catch(() => {});
+          fetch("/api/solicitacoes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(novoAtest),
+          }).catch(() => {});
+        }
+      }
+
+      const fechamentoParaSalvar = calcularFechamentoMensal(fechamentoAtual.dias, criterios, {
+        colaboradorNome: fechamentoAtual.colaboradorNome,
+        colaboradorCargo: fechamentoAtual.colaboradorCargo,
+        colaboradorId: fechamentoAtual.colaboradorId,
+        mesAno: fechamentoAtual.mesAno,
+        salarioBase: fechamentoAtual.salarioBase,
+        saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
+        horarioNominal: horarioResolvido,
+      });
+
+      setFechamentoAtual(fechamentoParaSalvar);
+
       const novoItem: FechamentoArmazenado = {
-        id: `FECH_${fechamentoAtual.colaboradorId || "COLAB"}_${fechamentoAtual.mesAno.replace("/", "")}_${Date.now()}`,
+        id: `FECH_${fechamentoParaSalvar.colaboradorId || "COLAB"}_${fechamentoParaSalvar.mesAno.replace("/", "")}_${Date.now()}`,
         dataCriacao: new Date().toLocaleString("pt-BR"),
         imagemUrl: imagemBase64 || undefined,
-        fechamento: fechamentoAtual,
+        fechamento: fechamentoParaSalvar,
       };
 
       setFechamentosSalvos((prev) => {
@@ -3150,10 +3453,10 @@ export default function App() {
       await fetch("/api/fechamentos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fechamento: fechamentoAtual, imagemUrl: imagemBase64 }),
+        body: JSON.stringify({ fechamento: fechamentoParaSalvar, imagemUrl: imagemBase64 }),
       });
 
-      showToast("sucesso", "Fechamento Salvo!", "O fechamento mensal foi gravado no histórico.");
+      showToast("sucesso", "Fechamento Salvo!", "O fechamento mensal e todas as ocorrências/atestados foram gravados com sucesso.");
     } catch (err) {
       showToast("sucesso", "Fechamento Salvo", "Gravado no histórico local.");
     }
@@ -3374,6 +3677,12 @@ export default function App() {
   const handleExportarPDF = () => {
     if (!fechamentoAtual) return;
 
+    const colabPdf = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId);
+    const { horario: horarioPdf } = resolverEscalaEHorarioColaborador(colabPdf, escalas);
+    const jornadaTextoPdf = horarioPdf?.entrada && horarioPdf?.saida
+      ? `${horarioPdf.entrada} às ${horarioPdf.saida} (Intervalo: ${horarioPdf.almocoSaida || "12:00"}–${horarioPdf.almocoRetorno || "13:00"})`
+      : "08:00 às 17:00 (1h Almoço)";
+
     const doc = new jsPDF("p", "mm", "a4");
     const pageWidth = doc.internal.pageSize.getWidth();
 
@@ -3400,98 +3709,172 @@ export default function App() {
     doc.setFont("helvetica", "bold");
     doc.text(`Colaborador: ${fechamentoAtual.colaboradorNome}`, 14, 34);
     doc.setFont("helvetica", "normal");
-    doc.text(`Cargo: ${fechamentoAtual.colaboradorCargo}`, 14, 40);
-    doc.text(`Salário Base: R$ ${(Number(fechamentoAtual.salarioBase) || 2450).toFixed(2)} (Valor Hora: R$ ${(Number(fechamentoAtual.valorHora) || 11.14).toFixed(2)})`, pageWidth - 14, 34, { align: "right" });
-    doc.text(`Jornada Nominal: 08:00 às 17:00 (1h Almoço)`, pageWidth - 14, 40, { align: "right" });
+    doc.setFontSize(9);
+    doc.text(`Cargo: ${fechamentoAtual.colaboradorCargo}`, 14, 39.5);
+    doc.text(`Jornada Nominal: ${jornadaTextoPdf}`, pageWidth - 14, 34, { align: "right" });
+
+    const qtdAtestados = fechamentoAtual.diasAtestado || 0;
+    const qtdFaltas = fechamentoAtual.diasFalta || 0;
+    if (qtdAtestados > 0) {
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(5, 150, 105);
+      doc.text(
+        `Atestados Abonados: ${qtdAtestados} ${qtdAtestados === 1 ? "dia" : "dias"}  |  Faltas: ${qtdFaltas}  |  Dias Trabalhados: ${fechamentoAtual.diasTrabalhados || 0}`,
+        pageWidth - 14,
+        39.5,
+        { align: "right" }
+      );
+    } else {
+      doc.setTextColor(71, 85, 105);
+      doc.text(
+        `Dias Trabalhados: ${fechamentoAtual.diasTrabalhados || 0}  |  Atestados Abonados: 0  |  Faltas: ${qtdFaltas}`,
+        pageWidth - 14,
+        39.5,
+        { align: "right" }
+      );
+    }
 
     // Linha divisória
     doc.setDrawColor(203, 213, 225);
     doc.setLineWidth(0.4);
-    doc.line(14, 44, pageWidth - 14, 44);
+    doc.line(14, 43.5, pageWidth - 14, 43.5);
 
     // Resumo dos Totais (Boxes)
     doc.setFillColor(241, 245, 249);
-    doc.roundedRect(14, 47, 42, 18, 2, 2, "F");
-    doc.roundedRect(60, 47, 42, 18, 2, 2, "F");
-    doc.roundedRect(106, 47, 42, 18, 2, 2, "F");
-    doc.roundedRect(152, 47, 44, 18, 2, 2, "F");
+    doc.roundedRect(14, 46.5, 42, 18, 2, 2, "F");
+    doc.roundedRect(60, 46.5, 42, 18, 2, 2, "F");
+    doc.roundedRect(106, 46.5, 42, 18, 2, 2, "F");
+    doc.roundedRect(152, 46.5, 44, 18, 2, 2, "F");
 
     doc.setFontSize(7.5);
     doc.setFont("helvetica", "bold");
     doc.setTextColor(71, 85, 105);
-    doc.text("HORAS TRABALHADAS", 16, 52);
-    doc.text("BANCO DO MÊS (1:1)", 62, 52);
-    doc.text("HORAS EXTRAS 50%", 108, 52);
-    doc.text("HORAS EXTRAS 100%", 154, 52);
+    doc.text("HORAS TRABALHADAS", 16, 51.5);
+    doc.text("BANCO DO MÊS (1:1)", 62, 51.5);
+    doc.text("HORAS EXTRAS 50%", 108, 51.5);
+    doc.text("HORAS EXTRAS 100%", 154, 51.5);
 
     doc.setFontSize(10);
     doc.setTextColor(15, 23, 42);
-    doc.text(minutosParaTextoExtenso(fechamentoAtual.totalHorasTrabalhadasMinutos, false), 16, 60);
-    
+    doc.text(minutosParaTextoExtenso(fechamentoAtual.totalHorasTrabalhadasMinutos, false), 16, 59.5);
+
     const saldoCor = fechamentoAtual.saldoLiquidoMesMinutos >= 0 ? [16, 185, 129] : [225, 29, 72];
     doc.setTextColor(saldoCor[0], saldoCor[1], saldoCor[2]);
-    doc.text(minutosParaTextoExtenso(fechamentoAtual.saldoLiquidoMesMinutos, true), 62, 60);
+    doc.text(minutosParaTextoExtenso(fechamentoAtual.saldoLiquidoMesMinutos, true), 62, 59.5);
 
     doc.setTextColor(2, 132, 199);
-    doc.text(minutosParaTextoExtenso(fechamentoAtual.totalHE50Minutos, false), 108, 60);
+    doc.text(minutosParaTextoExtenso(fechamentoAtual.totalHE50Minutos, false), 108, 59.5);
 
     doc.setTextColor(180, 83, 9);
-    doc.text(minutosParaTextoExtenso(fechamentoAtual.totalHE100Minutos, false), 154, 60);
+    doc.text(minutosParaTextoExtenso(fechamentoAtual.totalHE100Minutos, false), 154, 59.5);
+
+    const desenharCabecalhoTabela = (posY: number) => {
+      doc.setFillColor(226, 232, 240);
+      doc.rect(14, posY - 4, pageWidth - 28, 6, "F");
+      doc.setFontSize(6.8);
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(15, 23, 42);
+      doc.text("Dia", 15, posY);
+      doc.text("Sem", 22.5, posY);
+      doc.text("Ent. 1", 32, posY);
+      doc.text("Saí. 1", 44.5, posY);
+      doc.text("Ent. 2", 57, posY);
+      doc.text("Saí. 2", 69.5, posY);
+      doc.text("Total", 82, posY);
+      doc.text("Banco", 94.5, posY);
+      doc.text("HE 50%", 108.5, posY);
+      doc.text("HE 100%", 121.5, posY);
+      doc.text("Noturno", 136, posY);
+      doc.text("Ocorrência / Obs.", 151, posY);
+    };
 
     // Tabela diária de batidas
-    let y = 74;
-    doc.setFillColor(226, 232, 240);
-    doc.rect(14, y - 4, pageWidth - 28, 6, "F");
-    doc.setFontSize(7.5);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(15, 23, 42);
-    doc.text("Dia", 16, y);
-    doc.text("Sem", 25, y);
-    doc.text("Entrada 1", 38, y);
-    doc.text("Saída 1", 56, y);
-    doc.text("Entrada 2", 74, y);
-    doc.text("Saída 2", 92, y);
-    doc.text("Total", 110, y);
-    doc.text("Banco", 125, y);
-    doc.text("HE 50%", 142, y);
-    doc.text("HE 100%", 158, y);
-    doc.text("Noturno", 175, y);
+    let y = 73;
+    desenharCabecalhoTabela(y);
 
     y += 5;
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7);
+    doc.setFontSize(6.8);
 
     fechamentoAtual.dias.forEach((dia, idx) => {
-      if (y > 265) {
+      if (y > 268) {
         doc.addPage();
-        y = 15;
+        y = 16;
+        desenharCabecalhoTabela(y);
+        y += 5;
       }
 
-      if (idx % 2 === 1) {
+      const obsTexto = (dia.observacao || "").trim();
+      const obsLower = obsTexto.toLowerCase();
+      const ehAtestado = obsLower.includes("atestado") || obsLower.includes("médico");
+      const ehAtestadoParcial = ehAtestado && obsLower.includes("parcial");
+      const ehFalta = obsLower.includes("falta");
+      const ehFolgaDsr = obsLower === "dsr" || obsLower === "folga";
+
+      if (ehAtestado) {
+        doc.setFillColor(236, 253, 245); // Soft emerald highlight for Atestado days
+        doc.rect(14, y - 3.5, pageWidth - 28, 5, "F");
+      } else if (idx % 2 === 1) {
         doc.setFillColor(248, 250, 252);
         doc.rect(14, y - 3.5, pageWidth - 28, 5, "F");
       }
 
+      doc.setFont("helvetica", "normal");
       doc.setTextColor(15, 23, 42);
-      doc.text(String(dia.dia).padStart(2, "0"), 16, y);
-      doc.text(dia.diaSemana, 25, y);
-      doc.text(dia.entrada1 || "--:--", 38, y);
-      doc.text(dia.saida1 || "--:--", 56, y);
-      doc.text(dia.entrada2 || "--:--", 74, y);
-      doc.text(dia.saida2 || "--:--", 92, y);
-      doc.text(minutosParaHora(dia.minutosTrabalhados || 0), 110, y);
+      doc.text(String(dia.dia).padStart(2, "0"), 15, y);
+      doc.text(dia.diaSemana, 22.5, y);
+
+      if (ehAtestado && !dia.entrada1 && !dia.saida1 && !dia.entrada2 && !dia.saida2) {
+        doc.setTextColor(148, 163, 184);
+      }
+      doc.text(dia.entrada1 || "--:--", 32, y);
+      doc.text(dia.saida1 || "--:--", 44.5, y);
+      doc.text(dia.entrada2 || "--:--", 57, y);
+      doc.text(dia.saida2 || "--:--", 69.5, y);
+
+      doc.setTextColor(15, 23, 42);
+      if (ehAtestado && (dia.minutosTrabalhados || 0) === 0) {
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(5, 150, 105);
+        doc.text("Abonado", 82, y);
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(15, 23, 42);
+      } else {
+        doc.text(minutosParaHora(dia.minutosTrabalhados || 0), 82, y);
+      }
 
       // Banco de horas diário (positivo ou negativo)
       const saldoDia = (dia.minutosBancoCredito || 0) - (dia.minutosBancoDebito || 0);
       if (saldoDia !== 0) {
-        doc.text(minutosParaHora(saldoDia, true), 125, y);
+        doc.text(minutosParaHora(saldoDia, true), 94.5, y);
       } else {
-        doc.text("00:00", 125, y);
+        doc.text("00:00", 94.5, y);
       }
 
-      doc.text(dia.minutosHE50 ? minutosParaHora(dia.minutosHE50) : "-", 142, y);
-      doc.text(dia.minutosHE100 ? minutosParaHora(dia.minutosHE100) : "-", 158, y);
-      doc.text(dia.minutosNoturnos ? minutosParaHora(dia.minutosNoturnos) : "-", 175, y);
+      doc.text(dia.minutosHE50 ? minutosParaHora(dia.minutosHE50) : "-", 108.5, y);
+      doc.text(dia.minutosHE100 ? minutosParaHora(dia.minutosHE100) : "-", 121.5, y);
+      doc.text(dia.minutosNoturnos ? minutosParaHora(dia.minutosNoturnos) : "-", 136, y);
+
+      // Coluna Ocorrência / Obs.
+      let textoObsColuna = obsTexto || "Normal";
+      if (ehAtestado) {
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(5, 150, 105);
+        textoObsColuna = ehAtestadoParcial ? "Atestado Parcial (Abonado)" : "Atestado Médico (Abonado)";
+      } else if (dia.ehFeriado) {
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(180, 83, 9);
+        textoObsColuna = obsTexto || "Feriado";
+      } else if (ehFalta) {
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(225, 29, 72);
+      } else if (ehFolgaDsr || obsLower === "normal") {
+        doc.setTextColor(100, 116, 139);
+      } else {
+        doc.setTextColor(51, 65, 85);
+      }
+      const obsCortada = textoObsColuna.length > 29 ? `${textoObsColuna.slice(0, 28)}…` : textoObsColuna;
+      doc.text(obsCortada, 151, y);
+      doc.setFont("helvetica", "normal");
 
       y += 5.2;
     });
@@ -5374,6 +5757,13 @@ export default function App() {
             comprovantes={comprovantes}
             solicitacoes={solicitacoes}
             userRole={userRole}
+            resolverHorarioColab={(c) => {
+              const info = resolverEscalaEHorarioColaborador(
+                colaboradores.find((col) => col.id === c.id),
+                escalas
+              );
+              return info.horario;
+            }}
             onShowToast={showToast}
             onVoltar={() => setAbaAtiva(userRole === "funcionario" ? "baterPonto" : "dashboard")}
           />
@@ -5854,12 +6244,12 @@ export default function App() {
                         <div className="flex items-center gap-3">
                           <div
                             className={`w-12 h-12 rounded-2xl flex items-center justify-center font-bold shrink-0 ${
-                              solic.tipo === "Atestado Médico"
+                              solic.tipo?.includes("Atestado")
                                 ? "bg-purple-500/15 border border-purple-500/30 text-purple-400"
                                 : "bg-sky-500/15 border border-sky-500/30 text-sky-400"
                             }`}
                           >
-                            {solic.tipo === "Atestado Médico" ? <Stethoscope className="w-6 h-6" /> : <Clock className="w-6 h-6" />}
+                            {solic.tipo?.includes("Atestado") ? <Stethoscope className="w-6 h-6" /> : <Clock className="w-6 h-6" />}
                           </div>
                           <div>
                             <div className="flex items-center gap-2 flex-wrap">
@@ -6290,6 +6680,12 @@ export default function App() {
                   <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-sky-500/10 text-sky-400 border border-sky-500/20 font-mono">
                     {fechamentoAtual.mesAno}
                   </span>
+                  {fechamentoAtual.diasAtestado > 0 && (
+                    <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-1.5">
+                      <Stethoscope className="w-3.5 h-3.5" />
+                      {fechamentoAtual.diasAtestado} {fechamentoAtual.diasAtestado === 1 ? "dia com atestado" : "dias com atestado"}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-400">
                   Cargo: {fechamentoAtual.colaboradorCargo} • Salário Base: R$ {(Number(fechamentoAtual.salarioBase) || 2450).toFixed(2)} (Valor Hora: R$ {(Number(fechamentoAtual.valorHora) || 11.14).toFixed(2)})
@@ -6507,11 +6903,11 @@ export default function App() {
                     Você pode alterar qualquer horário diretamente na grade; o sistema recalcula todos os saldos e critérios em tempo real.
                   </p>
                 </div>
-                <div className="text-[11px] text-slate-400 flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Banco
-                  <span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" /> HE 50%
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> HE 100%
-                  <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 inline-block" /> Noturno
+                <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-3">
+                  <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Banco / Atestado</span>
+                  <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" /> HE 50%</span>
+                  <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> HE 100%</span>
+                  <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-indigo-500 inline-block" /> Noturno</span>
                 </div>
               </div>
 
@@ -6532,7 +6928,7 @@ export default function App() {
                       <th className="py-3 px-3 text-center">HE 50%</th>
                       <th className="py-3 px-3 text-center">HE 100%</th>
                       <th className="py-3 px-3 text-center">Noturno</th>
-                      <th className="py-3 px-3">Observação</th>
+                      <th className="py-3 px-3 min-w-[230px]">Observação / Ocorrência</th>
                       <th className="py-3 px-2 text-center">Feriado?</th>
                     </tr>
                   </thead>
@@ -6540,12 +6936,20 @@ export default function App() {
                     {fechamentoAtual.dias.map((d, index) => {
                       const ehFimDeSemana = d.diaSemana === "Sáb" || d.diaSemana === "Dom";
                       const saldoBanco = (d.minutosBancoCredito || 0) - (d.minutosBancoDebito || 0);
+                      const obsLower = (d.observacao || "").toLowerCase();
+                      const ehAtestadoDia = obsLower.includes("atestado") || obsLower.includes("médico");
+                      const ehAtestadoParcial = ehAtestadoDia && obsLower.includes("parcial");
+                      const ehAtestadoIntegral = ehAtestadoDia && !ehAtestadoParcial;
 
                       return (
                         <tr
                           key={d.dia}
                           className={`hover:bg-slate-800/40 transition-colors ${
-                            ehFimDeSemana ? "bg-slate-950/40" : ""
+                            ehAtestadoDia
+                              ? "bg-emerald-950/25"
+                              : ehFimDeSemana
+                              ? "bg-slate-950/40"
+                              : ""
                           }`}
                         >
                           <td className="py-2 px-3 text-center font-bold text-white">{String(d.dia).padStart(2, "0")}</td>
@@ -6609,7 +7013,13 @@ export default function App() {
                             />
                           </td>
                           <td className="py-2 px-3 text-center text-white font-bold">
-                            {minutosParaHora(d.minutosTrabalhados || 0)}
+                            {ehAtestadoDia && (d.minutosTrabalhados || 0) === 0 ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-sans inline-block">
+                                Abonado
+                              </span>
+                            ) : (
+                              <span>{minutosParaHora(d.minutosTrabalhados || 0)}</span>
+                            )}
                           </td>
                           <td className="py-2 px-3 text-center">
                             {saldoBanco !== 0 ? (
@@ -6651,34 +7061,53 @@ export default function App() {
                           </td>
                           <td className="py-2 px-3 font-sans">
                             <div className="space-y-1">
+                              {ehAtestadoDia && (
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                      ehAtestadoParcial
+                                        ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
+                                        : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                    }`}
+                                  >
+                                    <Stethoscope className="w-2.5 h-2.5" />
+                                    {ehAtestadoParcial ? "Atestado Parcial (Abonado)" : "Atestado Médico (Abonado)"}
+                                  </span>
+                                </div>
+                              )}
                               <input
                                 type="text"
                                 value={d.observacao || ""}
                                 onChange={(e) => handleAtualizarBatidaDia(index, "observacao", e.target.value)}
+                                onBlur={() => handlePersistirObservacaoAtestadoBlur(index)}
                                 placeholder="Observação ou Atestado"
-                                className="w-full bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:ring-1 focus:ring-emerald-500 rounded px-2 py-1"
+                                className={`w-full bg-slate-950 border text-xs focus:ring-1 focus:ring-emerald-500 rounded px-2 py-1 ${
+                                  ehAtestadoDia
+                                    ? "border-emerald-500/40 text-emerald-200"
+                                    : "border-slate-800 text-slate-200"
+                                }`}
                               />
                               <div className="flex items-center gap-1 pt-0.5">
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    handleAtualizarBatidaDia(index, "observacao", "Atestado Médico (Dia Integral Abonado)");
-                                    handleAtualizarBatidaDia(index, "entrada1", "");
-                                    handleAtualizarBatidaDia(index, "saida1", "");
-                                    handleAtualizarBatidaDia(index, "entrada2", "");
-                                    handleAtualizarBatidaDia(index, "saida2", "");
-                                  }}
-                                  className="px-1.5 py-0.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white rounded border border-emerald-500/30 text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer"
+                                  onClick={() => handleAplicarAtestadoEspelho(index, "dia")}
+                                  className={`px-1.5 py-0.5 rounded border text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                                    ehAtestadoIntegral
+                                      ? "bg-emerald-600 text-white border-emerald-400 shadow-sm"
+                                      : "bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border-emerald-500/30"
+                                  }`}
                                   title="Abona o dia inteiro (Art. 473 CLT) - Sem desconto no salário e sem débito no banco"
                                 >
                                   <Stethoscope className="w-2.5 h-2.5" /> Atestado Dia
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    handleAtualizarBatidaDia(index, "observacao", "Atestado Parcial / Consulta (Abonado)");
-                                  }}
-                                  className="px-1.5 py-0.5 bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white rounded border border-sky-500/30 text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer"
+                                  onClick={() => handleAplicarAtestadoEspelho(index, "parcial")}
+                                  className={`px-1.5 py-0.5 rounded border text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                                    ehAtestadoParcial
+                                      ? "bg-sky-600 text-white border-sky-400 shadow-sm"
+                                      : "bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white border-sky-500/30"
+                                  }`}
                                   title="Abona período parcial / consulta - Sem desconto e sem débito"
                                 >
                                   <FileCheck2 className="w-2.5 h-2.5" /> Atestado Parcial
@@ -6686,9 +7115,9 @@ export default function App() {
                                 {(d.observacao || "").length > 0 && (
                                   <button
                                     type="button"
-                                    onClick={() => handleAtualizarBatidaDia(index, "observacao", "")}
-                                    className="px-1 py-0.5 text-slate-500 hover:text-rose-400 text-[10px]"
-                                    title="Limpar observação"
+                                    onClick={() => handleAplicarAtestadoEspelho(index, "limpar")}
+                                    className="px-1 py-0.5 text-slate-500 hover:text-rose-400 text-[10px] cursor-pointer"
+                                    title="Limpar observação / remover atestado"
                                   >
                                     ✕
                                   </button>
@@ -6853,6 +7282,12 @@ export default function App() {
                         <span className="text-slate-400">Adic. Noturno:</span>
                         <span className="text-indigo-300 font-bold">{minutosParaTextoExtenso(item.fechamento.totalAdicionalNoturnoMinutos, false)}</span>
                       </div>
+                      {(item.fechamento.diasAtestado || 0) > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Atestados Abonados:</span>
+                          <span className="text-emerald-400 font-bold">{item.fechamento.diasAtestado} {item.fechamento.diasAtestado === 1 ? "dia" : "dias"}</span>
+                        </div>
+                      )}
                       <div className="flex justify-between pt-1 border-t border-slate-900 text-white font-bold">
                         <span>Total Extras:</span>
                         <span>R$ {(item.fechamento.valorTotalProventosExtras || 0).toFixed(2)}</span>
