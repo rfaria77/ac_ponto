@@ -27,6 +27,7 @@ import {
   CriteriosApuracao,
   ResumoMensalFechamento,
   calcularFechamentoMensal,
+  calcularSaldoAnteriorAutomaticoParaMes,
   gerarDiasMes,
   minutosParaHora,
   minutosParaTextoExtenso,
@@ -51,6 +52,7 @@ export interface ColaboradorVisual {
   dataInicioSaldo?: string;
   fotoCadastro?: string;
   horarioTrabalho?: any;
+  historicoBancoFechamentos?: Record<string, any>;
 }
 
 interface PainelFolhaVisualProps {
@@ -196,16 +198,26 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       };
     }
 
+    const mesAnoStr = `${String(mes).padStart(2, "0")}/${ano}`;
+    const saldoAnteriorAuto = calcularSaldoAnteriorAutomaticoParaMes({
+      colaborador: colaboradorAtual,
+      mesAnoAlvo: mesAnoStr,
+      criterios,
+      comprovantes,
+      solicitacoes,
+      horarioNominal: colaboradorAtual.horarioTrabalho,
+    });
+
     return calcularFechamentoMensal(diasFolha, criterios, {
       colaboradorNome: colaboradorAtual.nome,
       colaboradorCargo: colaboradorAtual.cargo,
       colaboradorId: colaboradorAtual.id,
-      mesAno: `${String(mes).padStart(2, "0")}/${ano}`,
+      mesAno: mesAnoStr,
       salarioBase: colaboradorAtual.salarioBase,
-      saldoAnteriorBancoMinutos: colaboradorAtual.saldoAnteriorBancoMinutos,
+      saldoAnteriorBancoMinutos: saldoAnteriorAuto,
       horarioNominal: colaboradorAtual.horarioTrabalho,
     });
-  }, [diasFolha, colaboradorAtual, mes, ano, criterios]);
+  }, [diasFolha, colaboradorAtual, mes, ano, criterios, comprovantes, solicitacoes]);
 
   // Zerar todas as batidas da folha do mês atual
   const handleZerarBatidasMes = async () => {

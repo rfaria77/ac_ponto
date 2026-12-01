@@ -23,6 +23,7 @@ import {
   HorarioTrabalhoColab,
   ResumoMensalFechamento,
   calcularFechamentoMensal,
+  calcularSaldoAnteriorAutomaticoParaMes,
   gerarDiasMes,
   minutosParaHora,
   minutosParaTextoExtenso,
@@ -76,6 +77,7 @@ interface RelatorioFechamentoMensalProps {
   comprovantes: any[];
   solicitacoes: any[];
   criterios: CriteriosApuracao;
+  fechamentosSalvos?: Array<{ fechamento: ResumoMensalFechamento }>;
   mesesOpcoes: { valor: string; rotulo: string }[];
   mesInicial: string;
   resolverHorarioColab: (colab: ColaboradorRelatorio) => {
@@ -111,6 +113,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
   comprovantes,
   solicitacoes,
   criterios,
+  fechamentosSalvos,
   mesesOpcoes,
   mesInicial,
   resolverHorarioColab,
@@ -160,9 +163,15 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
 
         const { nomeEscala, horario } = resolverHorarioColab(colab);
         const registroBanco = colab.historicoBancoFechamentos?.[mesSelecionado];
-        const saldoAnteriorBase = registroBanco
-          ? registroBanco.saldoAnteriorMinutos
-          : colab.saldoAnteriorBancoMinutos || 0;
+        const saldoAnteriorBase = calcularSaldoAnteriorAutomaticoParaMes({
+          colaborador: colab,
+          mesAnoAlvo: mesSelecionado,
+          criterios,
+          comprovantes,
+          solicitacoes,
+          horarioNominal: horario,
+          fechamentosSalvos,
+        });
 
         const fechamento = calcularFechamentoMensal(diasSincronizados, criterios, {
           colaboradorNome: colab.nome,
@@ -194,7 +203,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
         };
       })
       .sort((a, b) => a.colaborador.nome.localeCompare(b.colaborador.nome));
-  }, [colaboradores, comprovantes, solicitacoes, criterios, mesSelecionado, resolverHorarioColab]);
+  }, [colaboradores, comprovantes, solicitacoes, criterios, fechamentosSalvos, mesSelecionado, resolverHorarioColab]);
 
   const linhasFiltradas = useMemo(() => {
     const q = busca.trim().toLowerCase();

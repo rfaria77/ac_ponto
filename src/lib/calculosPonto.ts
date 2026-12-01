@@ -699,3 +699,197 @@ export function sincronizarBatidasComDias(
 
   return novosDias;
 }
+
+export interface BancoFechamentoRegistroCalculo {
+  saldoAnteriorMinutos: number;
+  bancoCreditosMinutos: number;
+  bancoDebitosMinutos: number;
+  saldoLiquidoMesMinutos: number;
+  saldoAtualizadoMinutos: number;
+  aplicadoEm: string;
+}
+
+export interface ColaboradorCalculoSaldo {
+  id: string;
+  nome: string;
+  cargo: string;
+  salarioBase?: number;
+  saldoAnteriorBancoMinutos: number;
+  dataInicioSaldo?: string;
+  horarioTrabalho?: HorarioTrabalhoColab;
+  historicoBancoFechamentos?: Record<string, BancoFechamentoRegistroCalculo>;
+}
+
+function parseMesAnoParaIndice(mesAnoStr: string): number | null {
+  if (!mesAnoStr || typeof mesAnoStr !== "string") return null;
+  const partes = mesAnoStr.trim().split("/");
+  let mes = 0;
+  let ano = 0;
+  if (partes.length === 2) {
+    mes = parseInt(partes[0], 10);
+    ano = parseInt(partes[1], 10);
+  } else if (partes.length === 3) {
+    mes = parseInt(partes[1], 10);
+    ano = parseInt(partes[2], 10);
+  }
+  if (!mes || !ano || mes < 1 || mes > 12 || ano < 2000) return null;
+  return ano * 12 + (mes - 1);
+}
+
+function indiceParaMesAno(idx: number): { mes: number; ano: number; mesAno: string } {
+  const ano = Math.floor(idx / 12);
+  const mes = (idx % 12) + 1;
+  return {
+    mes,
+    ano,
+    mesAno: `${String(mes).padStart(2, "0")}/${ano}`,
+  };
+}
+
+export function mesTemAtividadeParaColaborador(
+  colaboradorId: string,
+  mes: number,
+  ano: number,
+  comprovantes: any[],
+  solicitacoes: any[]
+): boolean {
+  const temComp = comprovantes.some((comp) => {
+    if (!comp || comp.colaboradorId !== colaboradorId) return false;
+    let dataCorrigida = comp.data;
+    if (dataCorrigida === "03/09/2026" && comp.timestampIso?.startsWith("2026-11-03")) {
+      dataCorrigida = "03/11/2026";
+    }
+    const norm = normalizarDataParaDDMMYYYY(dataCorrigida || "");
+    const p = norm.split("/");
+    if (p.length !== 3) return false;
+    return parseInt(p[1], 10) === mes && parseInt(p[2], 10) === ano;
+  });
+
+  if (temComp) return true;
+
+  return solicitacoes.some((s) => {
+    if (!s || s.colaboradorId !== colaboradorId) return false;
+    if (s.status !== "Aprovado" && s.status !== "Abonado") return false;
+    if (!s.dataOcorrencia) return false;
+    const norm = normalizarDataParaDDMMYYYY(s.dataOcorrencia);
+    const p = norm.split("/");
+    if (p.length !== 3) return false;
+    return parseInt(p[1], 10) === mes && parseInt(p[2], 10) === ano;
+  });
+}
+
+/**
+ * Calcula automaticamente o saldo anterior do Banco de Horas para `mesAnoAlvo`,
+ * acumulando mês a mês a partir da data base (`dataInicioSaldo`) todos os meses
+ * intermediários ainda não consolidados no perfil do colaborador.
+ */
+export function calcularSaldoAnteriorAutomaticoParaMes(params: {
+  colaborador: ColaboradorCalculoSaldo;
+  mesAnoAlvo: string;
+  criterios: CriteriosApuracao;
+  comprovantes: any[];
+  solicitacoes: any[];
+  horarioNominal?: HorarioTrabalhoColab;
+  fechamentosSalvos?: Array<{ fechamento: ResumoMensalFechamento }>;
+}): number {
+  const {
+    colaborador,
+    mesAnoAlvo,
+    criterios,
+    comprovantes,
+    solicitacoes,
+    horarioNominal,
+    fechamentosSalvos,
+  } = params;
+
+  const registroMesAlvo = colaborador.historicoBancoFechamentos?.[mesAnoAlvo];
+  if (registroMesAlvo) {
+    return registroMesAlvo.saldoAnteriorMinutos;
+  }
+
+  const alvoIdx = parseMesAnoParaIndice(mesAnoAlvo);
+  const baseIdxRaw = parseMesAnoParaIndice(colaborador.dataInicioSaldo || "01/09/2026");
+
+  if (alvoIdx === null || baseIdxRaw === null) {
+    return colaborador.saldoAnteriorBancoMinutos || 0;
+  }
+
+  if (alvoIdx === baseIdxRaw) {
+    return colaborador.saldoAnteriorBancoMinutos || 0;
+  }
+
+  if (alvoIdx < baseIdxRaw) {
+    // Se já houve fechamentos posteriores que avançaram dataInicioSaldo, evita puxar saldo futuro
+    const historicoKeys = Object.keys(colaborador.historicoBancoFechamentos || {});
+    if (historicoKeys.length > 0) {
+      const indicesOrdenados = historicoKeys
+        .map((k) => ({ key: k, idx: parseMesAnoParaIndice(k) }))
+        .filter((x): x is { key: string; idx: number } => x.idx !== null)
+        .sort((a, b) => a.idx - b.idx);
+      if (indicesOrdenados.length > 0 && alvoIdx < indicesOrdenados[0].idx) {
+        return 0;
+      }
+    }
+    return colaborador.saldoAnteriorBancoMinutos || 0;
+  }
+
+  // alvoIdx > baseIdxRaw: encadeia mês a mês desde baseIdxRaw até alvoIdx - 1
+  let saldoCorrente = colaborador.saldoAnteriorBancoMinutos || 0;
+  const maxIteracoes = 36;
+  const inicioLoop = Math.max(baseIdxRaw, alvoIdx - maxIteracoes);
+
+  for (let idx = inicioLoop; idx < alvoIdx; idx++) {
+    const { mes, ano, mesAno } = indiceParaMesAno(idx);
+
+    // Se este mês intermediário já foi aplicado em historicoBancoFechamentos, não soma em duplicidade
+    if (colaborador.historicoBancoFechamentos?.[mesAno]) {
+      continue;
+    }
+
+    const temAtividade = mesTemAtividadeParaColaborador(
+      colaborador.id,
+      mes,
+      ano,
+      comprovantes,
+      solicitacoes
+    );
+
+    const fechSalvo = fechamentosSalvos?.find(
+      (f) =>
+        f?.fechamento &&
+        f.fechamento.mesAno === mesAno &&
+        (f.fechamento.colaboradorId === colaborador.id ||
+          f.fechamento.colaboradorNome === colaborador.nome)
+    );
+
+    if (!temAtividade && !fechSalvo) {
+      continue;
+    }
+
+    const diasMes = temAtividade
+      ? sincronizarBatidasComDias(
+          gerarDiasMes(ano, mes, criterios.feriadosFixos),
+          comprovantes,
+          solicitacoes,
+          colaborador.id,
+          mes,
+          ano
+        )
+      : fechSalvo!.fechamento.dias;
+
+    const resumoMes = calcularFechamentoMensal(diasMes, criterios, {
+      colaboradorNome: colaborador.nome,
+      colaboradorCargo: colaborador.cargo,
+      colaboradorId: colaborador.id,
+      mesAno,
+      salarioBase: colaborador.salarioBase,
+      saldoAnteriorBancoMinutos: saldoCorrente,
+      horarioNominal: horarioNominal || colaborador.horarioTrabalho,
+    });
+
+    saldoCorrente = resumoMes.saldoAcumuladoFinalMinutos;
+  }
+
+  return saldoCorrente;
+}
+

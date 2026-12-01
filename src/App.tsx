@@ -134,6 +134,8 @@ import {
   FeriadoFixo,
   FERIADOS_FIXOS_PADRAO,
   calcularFechamentoMensal,
+  calcularSaldoAnteriorAutomaticoParaMes,
+  mesTemAtividadeParaColaborador,
   gerarDiasMes,
   sincronizarBatidasComDias,
   mapearCampoParaTipoBatida,
@@ -991,6 +993,15 @@ export default function App() {
     );
 
     const { horario: horarioResolvido } = resolverEscalaEHorarioColaborador(colab, escalas);
+    const saldoAnteriorAuto = calcularSaldoAnteriorAutomaticoParaMes({
+      colaborador: colab,
+      mesAnoAlvo: fechamentoAtual.mesAno,
+      criterios,
+      comprovantes,
+      solicitacoes,
+      horarioNominal: horarioResolvido,
+      fechamentosSalvos,
+    });
 
     // 3. Recalcula o fechamento completo
     const novoFechamento = calcularFechamentoMensal(diasSincronizados, criterios, {
@@ -999,19 +1010,20 @@ export default function App() {
       colaboradorId: colab.id,
       mesAno: fechamentoAtual.mesAno,
       salarioBase: colab.salarioBase,
-      saldoAnteriorBancoMinutos: colab.saldoAnteriorBancoMinutos,
+      saldoAnteriorBancoMinutos: saldoAnteriorAuto,
       horarioNominal: horarioResolvido,
     });
 
     // Só atualiza se houver mudança real (evita loop infinito se a referência mudar mas os dados não)
     if (
       JSON.stringify(novoFechamento.dias) !== JSON.stringify(fechamentoAtual.dias) ||
+      novoFechamento.saldoAnteriorBancoMinutos !== fechamentoAtual.saldoAnteriorBancoMinutos ||
       novoFechamento.saldoAcumuladoFinalMinutos !== fechamentoAtual.saldoAcumuladoFinalMinutos ||
       novoFechamento.totalHorasTrabalhadasMinutos !== fechamentoAtual.totalHorasTrabalhadasMinutos
     ) {
       setFechamentoAtual(novoFechamento);
     }
-  }, [comprovantes, solicitacoes, colaboradores, escalas, criterios, fechamentoAtual?.colaboradorId, fechamentoAtual?.mesAno]);
+  }, [comprovantes, solicitacoes, colaboradores, escalas, criterios, fechamentosSalvos, fechamentoAtual?.colaboradorId, fechamentoAtual?.mesAno]);
 
   const obterContextoBatidasHoje = (colaboradorId: string): ContextoBatidasIntervaloHoje => {
     const hoje = new Date();
@@ -2357,14 +2369,22 @@ export default function App() {
     const anoNum = parseInt(anoStr, 10) || anoHoje;
     const mesAno = `${String(mesNum).padStart(2, "0")}/${anoNum}`;
 
+    const { horario: horarioResolvidoPortal } = resolverEscalaEHorarioColaborador(colab, escalas);
     let dias: BatidaDia[] = [];
     let salario = colab.salarioBase;
-    let saldoAnt = colab.saldoAnteriorBancoMinutos;
+    let saldoAnt = calcularSaldoAnteriorAutomaticoParaMes({
+      colaborador: colab,
+      mesAnoAlvo: mesAno,
+      criterios,
+      comprovantes,
+      solicitacoes,
+      horarioNominal: horarioResolvidoPortal,
+      fechamentosSalvos,
+    });
 
     if (fechamentoAtual && fechamentoAtual.colaboradorId === colab.id && fechamentoAtual.mesAno === mesAno) {
       dias = [...fechamentoAtual.dias];
       salario = fechamentoAtual.salarioBase;
-      saldoAnt = fechamentoAtual.saldoAnteriorBancoMinutos;
     } else {
       const base = gerarDiasMes(anoNum, mesNum, criterios.feriadosFixos);
       dias = sincronizarBatidasComDias(base, comprovantes, solicitacoes, colab.id, mesNum, anoNum);
@@ -2383,8 +2403,6 @@ export default function App() {
       [campo]: horaStr,
       observacao: dias[diaIndex].observacao === "Folga" || dias[diaIndex].observacao === "DSR" ? "Normal" : (dias[diaIndex].observacao || "Normal"),
     };
-
-    const { horario: horarioResolvidoPortal } = resolverEscalaEHorarioColaborador(colab, escalas);
 
     const recalculado = calcularFechamentoMensal(dias, criterios, {
       colaboradorNome: colab.nome,
@@ -2875,6 +2893,17 @@ export default function App() {
     setEstaProcessandoOCR(true);
     setEtapaProcessamento("Enviando folha de ponto para o Gemini Vision...");
 
+    const { horario: horarioOcr } = resolverEscalaEHorarioColaborador(colab, escalas);
+    const saldoAnteriorOcr = calcularSaldoAnteriorAutomaticoParaMes({
+      colaborador: colab,
+      mesAnoAlvo: mesAnoInput,
+      criterios,
+      comprovantes,
+      solicitacoes,
+      horarioNominal: horarioOcr,
+      fechamentosSalvos,
+    });
+
     try {
       setTimeout(() => setEtapaProcessamento("Reconhecendo batidas de ponto, horários e observações manuscritas..."), 900);
       setTimeout(() => setEtapaProcessamento("Aplicando critérios A&C (Banco máx 2h, Sábado: 2h Banco + HE 50%, Almoço <1h HE 50%, Noturno 22h-05h)..."), 2200);
@@ -2889,9 +2918,9 @@ export default function App() {
           colaboradorIdManual: colab.id,
           mesAnoManual: mesAnoInput,
           salarioBaseManual: colab.salarioBase,
-          saldoAnteriorManual: colab.saldoAnteriorBancoMinutos,
+          saldoAnteriorManual: saldoAnteriorOcr,
           criteriosCustom: criterios,
-          horarioNominal: colab.horarioTrabalho,
+          horarioNominal: horarioOcr,
         }),
       });
 
@@ -2923,7 +2952,7 @@ export default function App() {
         colaboradorId: colab.id,
         mesAno: mesAnoInput,
         salarioBase: colab.salarioBase,
-        saldoAnteriorBancoMinutos: colab.saldoAnteriorBancoMinutos,
+        saldoAnteriorBancoMinutos: saldoAnteriorOcr,
         horarioNominal: horarioFb,
       });
 
@@ -2971,10 +3000,15 @@ export default function App() {
     );
 
     const { horario: horarioResolvido } = resolverEscalaEHorarioColaborador(colab, escalas);
-    const registroBancoMes = colab.historicoBancoFechamentos?.[mesAnoStr];
-    const saldoAnteriorParaCalculo = registroBancoMes
-      ? registroBancoMes.saldoAnteriorMinutos
-      : colab.saldoAnteriorBancoMinutos;
+    const saldoAnteriorParaCalculo = calcularSaldoAnteriorAutomaticoParaMes({
+      colaborador: colab,
+      mesAnoAlvo: mesAnoStr,
+      criterios,
+      comprovantes,
+      solicitacoes,
+      horarioNominal: horarioResolvido,
+      fechamentosSalvos,
+    });
 
     const fechamentoGerado = calcularFechamentoMensal(diasSincronizados, criterios, {
       colaboradorNome: colab.nome,
@@ -3246,7 +3280,29 @@ export default function App() {
     if (!fechamentoAtual) return;
     if (fechamentoAtual.mesAno === novoMesAno) return;
 
-    // 1. Verifica se já existe um fechamento salvo com esse mesmo colaborador e mês
+    const partes = novoMesAno.split("/");
+    const mesNum = parseInt(partes[0], 10) || 9;
+    const anoNum = parseInt(partes[1], 10) || 2026;
+
+    const colab = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId) || colaboradores[0];
+    const horarioResolvido = colab ? resolverEscalaEHorarioColaborador(colab, escalas).horario : undefined;
+
+    const saldoAnteriorParaMes = colab
+      ? calcularSaldoAnteriorAutomaticoParaMes({
+          colaborador: colab,
+          mesAnoAlvo: novoMesAno,
+          criterios,
+          comprovantes,
+          solicitacoes,
+          horarioNominal: horarioResolvido,
+          fechamentosSalvos,
+        })
+      : fechamentoAtual.saldoAnteriorBancoMinutos;
+
+    const temAtividadeFolhaVisual = colab
+      ? mesTemAtividadeParaColaborador(colab.id, mesNum, anoNum, comprovantes, solicitacoes)
+      : false;
+
     const salvoExistente = fechamentosSalvos.find(
       (f) =>
         (f.fechamento.colaboradorId === fechamentoAtual.colaboradorId ||
@@ -3254,35 +3310,26 @@ export default function App() {
         f.fechamento.mesAno === novoMesAno
     );
 
-    if (salvoExistente) {
-      setFechamentoAtual(salvoExistente.fechamento);
-      setMesAnoInput(novoMesAno);
-      showToast("sucesso", "Competência Carregada", `Folha de ${novoMesAno} carregada do histórico.`);
-      return;
-    }
+    const diasParaCalculo =
+      !temAtividadeFolhaVisual && salvoExistente?.fechamento?.dias?.length
+        ? salvoExistente.fechamento.dias
+        : colab
+        ? sincronizarBatidasComDias(
+            gerarDiasMes(anoNum, mesNum, criterios.feriadosFixos),
+            comprovantes,
+            solicitacoes,
+            colab.id,
+            mesNum,
+            anoNum
+          )
+        : gerarDiasMes(anoNum, mesNum, criterios.feriadosFixos);
 
-    // 2. Caso contrário, gera os dias em branco do novo mês e sincroniza com a Folha Visual
-    const partes = novoMesAno.split("/");
-    const mesNum = parseInt(partes[0], 10) || 9;
-    const anoNum = parseInt(partes[1], 10) || 2026;
-
-    const colab = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId) || colaboradores[0];
-    const baseDias = gerarDiasMes(anoNum, mesNum, criterios.feriadosFixos);
-    const novosDias = colab
-      ? sincronizarBatidasComDias(baseDias, comprovantes, solicitacoes, colab.id, mesNum, anoNum)
-      : baseDias;
-    const horarioResolvido = colab ? resolverEscalaEHorarioColaborador(colab, escalas).horario : undefined;
-    const registroBancoMes = colab?.historicoBancoFechamentos?.[novoMesAno];
-    const saldoAnteriorParaMes = registroBancoMes
-      ? registroBancoMes.saldoAnteriorMinutos
-      : (colab?.saldoAnteriorBancoMinutos ?? fechamentoAtual.saldoAnteriorBancoMinutos);
-
-    const recalculado = calcularFechamentoMensal(novosDias, criterios, {
-      colaboradorNome: fechamentoAtual.colaboradorNome,
-      colaboradorCargo: fechamentoAtual.colaboradorCargo,
-      colaboradorId: fechamentoAtual.colaboradorId,
+    const recalculado = calcularFechamentoMensal(diasParaCalculo, criterios, {
+      colaboradorNome: colab?.nome || fechamentoAtual.colaboradorNome,
+      colaboradorCargo: colab?.cargo || fechamentoAtual.colaboradorCargo,
+      colaboradorId: colab?.id || fechamentoAtual.colaboradorId,
       mesAno: novoMesAno,
-      salarioBase: fechamentoAtual.salarioBase,
+      salarioBase: colab?.salarioBase ?? fechamentoAtual.salarioBase,
       saldoAnteriorBancoMinutos: saldoAnteriorParaMes,
       horarioNominal: horarioResolvido,
     });
@@ -5458,7 +5505,26 @@ export default function App() {
                       normalizarDataParaDDMMYYYY(c.data || "") === dataRefFormatada
                   );
 
-                  const saldoMin = colabAtual.saldoAnteriorBancoMinutos || 0;
+                  const mesAnoPortal = `${String(mRefNum).padStart(2, "0")}/${aRefNum}`;
+                  const saldoAnteriorPortal = calcularSaldoAnteriorAutomaticoParaMes({
+                    colaborador: colabAtual,
+                    mesAnoAlvo: mesAnoPortal,
+                    criterios,
+                    comprovantes,
+                    solicitacoes,
+                    horarioNominal: infoEscala.horario,
+                    fechamentosSalvos,
+                  });
+                  const fechamentoPortal = calcularFechamentoMensal(diasSincronizadosPortal, criterios, {
+                    colaboradorNome: colabAtual.nome,
+                    colaboradorCargo: colabAtual.cargo,
+                    colaboradorId: colabAtual.id,
+                    mesAno: mesAnoPortal,
+                    salarioBase: colabAtual.salarioBase,
+                    saldoAnteriorBancoMinutos: saldoAnteriorPortal,
+                    horarioNominal: infoEscala.horario,
+                  });
+                  const saldoMin = fechamentoPortal.saldoAcumuladoFinalMinutos;
                   const ehPositivo = saldoMin >= 0;
 
                   return (
@@ -6837,6 +6903,7 @@ export default function App() {
             comprovantes={comprovantes}
             solicitacoes={solicitacoes}
             criterios={criterios}
+            fechamentosSalvos={fechamentosSalvos}
             mesesOpcoes={MESES_OPCOES}
             mesInicial={mesAnoInput || obterMesAnoAtual()}
             resolverHorarioColab={(c) => {
