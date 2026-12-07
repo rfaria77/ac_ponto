@@ -6,7 +6,7 @@ import { fileURLToPath } from "url";
 import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import { initializeApp } from "firebase/app";
-import { getFirestore, doc, setDoc, getDocs, collection, deleteDoc } from "firebase/firestore";
+import { getFirestore, doc, setDoc, getDoc, getDocs, collection, deleteDoc } from "firebase/firestore";
 
 dotenv.config();
 
@@ -408,6 +408,22 @@ async function inicializarDadosFirestore() {
         salvarDadosEmDisco();
         console.log(`🔥 Sincronizado ${colaboradores.length} colaboradores do Firestore no servidor.`);
       }
+      const sedeSnap = await getDoc(doc(firestoreDb, "configuracoes", "sede"));
+      if (sedeSnap.exists()) {
+        const dadosSede = sedeSnap.data();
+        sedeConfig = {
+          nome: dadosSede.nome || sedeConfig.nome,
+          lat: typeof dadosSede.lat === "number" ? dadosSede.lat : sedeConfig.lat,
+          lon: typeof dadosSede.lon === "number" ? dadosSede.lon : sedeConfig.lon,
+          raioMaximoMetros:
+            typeof dadosSede.raioMaximoMetros === "number"
+              ? dadosSede.raioMaximoMetros
+              : typeof dadosSede.raioPermitidoMetros === "number"
+              ? dadosSede.raioPermitidoMetros
+              : sedeConfig.raioMaximoMetros,
+        };
+        salvarDadosEmDisco();
+      }
     } catch (e) {
       console.warn("Aviso na sincronização inicial Firestore:", e);
     }
@@ -512,11 +528,29 @@ app.get("/api/sede", (req, res) => {
 });
 
 app.post("/api/sede", (req, res) => {
-  const { nome, lat, lon, raioMaximoMetros } = req.body;
-  if (nome) sedeConfig.nome = nome;
-  if (typeof lat === "number") sedeConfig.lat = lat;
-  if (typeof lon === "number") sedeConfig.lon = lon;
-  if (typeof raioMaximoMetros === "number") sedeConfig.raioMaximoMetros = raioMaximoMetros;
+  const { nome, lat, lon, raioMaximoMetros, raioPermitidoMetros } = req.body;
+  if (typeof nome === "string" && nome.trim()) sedeConfig.nome = nome.trim();
+  if (typeof lat === "number" && !Number.isNaN(lat)) sedeConfig.lat = lat;
+  if (typeof lon === "number" && !Number.isNaN(lon)) sedeConfig.lon = lon;
+  const raio = typeof raioMaximoMetros === "number" ? raioMaximoMetros : raioPermitidoMetros;
+  if (typeof raio === "number" && !Number.isNaN(raio) && raio > 0) {
+    sedeConfig.raioMaximoMetros = raio;
+  }
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    setDoc(
+      doc(firestoreDb, "configuracoes", "sede"),
+      cleanForFirestore({
+        id: "sede",
+        nome: sedeConfig.nome,
+        lat: sedeConfig.lat,
+        lon: sedeConfig.lon,
+        raioMaximoMetros: sedeConfig.raioMaximoMetros,
+        raioPermitidoMetros: sedeConfig.raioMaximoMetros,
+      }),
+      { merge: true }
+    ).catch(() => {});
+  }
   res.json({ success: true, sede: sedeConfig });
 });
 

@@ -2,6 +2,7 @@
 // Regulamentado pela Portaria 671/2021 do Ministério do Trabalho e Emprego (MTE) e Art. 74 da CLT
 
 import jsPDF from "jspdf";
+import { formatarDistanciaLegivel } from "./geolocalizacao";
 
 export interface ComprovantePonto {
   id: string; // Ex: COMP_1730000000
@@ -24,6 +25,8 @@ export interface ComprovantePonto {
     lat?: number;
     lon?: number;
     distanciaMetros?: number;
+    dentroDaSede?: boolean;
+    sedeNome?: string;
     precisaoMetros?: number;
     nivelPrecisao?: "alta" | "media" | "baixa" | "indisponivel";
     capturadaEmTempoReal?: boolean;
@@ -61,7 +64,7 @@ export function gerarComprovantePDF(comprovante: ComprovantePonto) {
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "mm",
-    format: [80, 150], // Formato padrão de cupom/recibo de ponto térmico
+    format: [80, 155], // Formato padrão de cupom/recibo de ponto térmico
   });
 
   doc.setFont("helvetica", "bold");
@@ -126,33 +129,48 @@ export function gerarComprovantePDF(comprovante: ComprovantePonto) {
   doc.text(`NSR (Nº Sequencial de Registro): ${String(comprovante.nsr).padStart(9, "0")}`, 6, 88);
   doc.text(`Data/Hora Transmissão: ${new Date().toLocaleString("pt-BR")}`, 6, 92);
 
-  if (comprovante.geolocalizacao?.endereco) {
+  const compGeo = comprovante.geolocalizacao;
+  if (compGeo?.endereco) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6);
     const precisaoTxt =
-      comprovante.geolocalizacao.precisaoMetros !== undefined
-        ? ` (±${comprovante.geolocalizacao.precisaoMetros} m)`
-        : "";
-    doc.text(`GPS${precisaoTxt}: ${comprovante.geolocalizacao.endereco.slice(0, 44)}`, 6, 96);
+      compGeo.precisaoMetros !== undefined ? ` (±${compGeo.precisaoMetros} m)` : "";
+    doc.text(`GPS${precisaoTxt}: ${compGeo.endereco.slice(0, 44)}`, 6, 96);
   }
 
-  doc.line(5, 100, 75, 100);
+  if (compGeo?.distanciaMetros !== undefined) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.5);
+    const statusSede =
+      compGeo.dentroDaSede === true
+        ? " (Na sede)"
+        : compGeo.dentroDaSede === false
+        ? " (Local externo)"
+        : "";
+    doc.text(
+      `Distância da Sede: ${formatarDistanciaLegivel(compGeo.distanciaMetros)}${statusSede}`,
+      6,
+      100
+    );
+  }
+
+  doc.line(5, 104, 75, 104);
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(6.5);
-  doc.text("ASSINATURA DIGITAL / CÓDIGO HASH SHA-256:", 6, 104);
+  doc.text("ASSINATURA DIGITAL / CÓDIGO HASH SHA-256:", 6, 108);
   doc.setFont("courier", "normal");
   doc.setFontSize(5.5);
   const hashLinha1 = comprovante.hashSha256.slice(0, 32);
   const hashLinha2 = comprovante.hashSha256.slice(32, 64);
-  doc.text(hashLinha1, 6, 108);
-  if (hashLinha2) doc.text(hashLinha2, 6, 111);
+  doc.text(hashLinha1, 6, 112);
+  if (hashLinha2) doc.text(hashLinha2, 6, 115);
 
   doc.setFont("helvetica", "italic");
   doc.setFontSize(5.5);
   doc.setTextColor(100, 116, 139);
-  doc.text("Este comprovante tem validade jurídica e deve ser guardado", 40, 120, { align: "center" });
-  doc.text("pelo empregado conforme previsto no Art. 74 da CLT.", 40, 123, { align: "center" });
+  doc.text("Este comprovante tem validade jurídica e deve ser guardado", 40, 124, { align: "center" });
+  doc.text("pelo empregado conforme previsto no Art. 74 da CLT.", 40, 127, { align: "center" });
 
   doc.save(`Comprovante_Ponto_${comprovante.data.replace(/\//g, "-")}_${comprovante.hora.replace(/:/g, "")}.pdf`);
 }
@@ -161,6 +179,17 @@ export function gerarComprovantePDF(comprovante: ComprovantePonto) {
  * Gera texto formatado para envio direto via WhatsApp ou cópia
  */
 export function gerarTextoWhatsAppComprovante(comprovante: ComprovantePonto): string {
+  const distTexto =
+    comprovante.geolocalizacao?.distanciaMetros !== undefined
+      ? `${formatarDistanciaLegivel(comprovante.geolocalizacao.distanciaMetros)}${
+          comprovante.geolocalizacao.dentroDaSede === true
+            ? " (Na sede)"
+            : comprovante.geolocalizacao.dentroDaSede === false
+            ? " (Local externo)"
+            : ""
+        }`
+      : "Não informada";
+
   return `*📋 COMPROVANTE DE REGISTRO DE PONTO (Portaria 671 MTE)*
 🏢 *${comprovante.empresa.razaoSocial}*
 CNPJ: ${comprovante.empresa.cnpj}
@@ -178,6 +207,7 @@ CNPJ: ${comprovante.empresa.cnpj}
       ? ` (Precisão: ±${comprovante.geolocalizacao.precisaoMetros} m)`
       : ""
   }
+📏 *Distância da Sede:* ${distTexto}
 🔐 *Hash SHA-256:* ${comprovante.hashSha256.slice(0, 24)}...
 
 _Comprovante digital emitido pelo Ponto A&C com certificação biométrica e geolocalização._`;

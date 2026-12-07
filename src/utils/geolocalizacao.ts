@@ -1,5 +1,14 @@
 export type NivelPrecisaoGps = "alta" | "media" | "baixa" | "indisponivel";
 export type StatusCapturaGps = "ocioso" | "capturando" | "sucesso" | "erro";
+export type PermissaoGpsStatus = "granted" | "prompt" | "denied" | "unsupported" | "unknown";
+export type CodigoErroGps = "PERMISSION_DENIED" | "POSITION_UNAVAILABLE" | "TIMEOUT" | "UNSUPPORTED";
+
+export interface SedeEmpresaConfig {
+  nome: string;
+  lat: number;
+  lon: number;
+  raioPermitidoMetros: number;
+}
 
 export interface LeituraGeolocalizacao {
   lat?: number;
@@ -10,20 +19,42 @@ export interface LeituraGeolocalizacao {
   descricaoPrecisao: string;
   distanciaMetros?: number;
   dentroDaSede?: boolean;
+  sedeNome?: string;
   endereco: string;
   capturadaEmIso: string;
   capturadaHoraTexto: string;
   status: StatusCapturaGps;
+  codigoErro?: CodigoErroGps;
   erroMensagem?: string;
   fonte: "gps_tempo_real" | "fallback_sem_gps";
 }
 
-export const SEDE_EMPRESA_PADRAO = {
+export const SEDE_EMPRESA_PADRAO: SedeEmpresaConfig = {
   nome: "Base Tupaciguara MG — Rua Modesto Alves Prudente, 266",
   lat: -18.59969,
   lon: -48.016335,
   raioPermitidoMetros: 200,
 };
+
+/**
+ * Consulta o estado atual da permissão de GPS no navegador (sem disparar registro de ponto).
+ */
+export async function consultarPermissaoGps(): Promise<PermissaoGpsStatus> {
+  if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+    return "unsupported";
+  }
+  try {
+    if ("permissions" in navigator && typeof navigator.permissions?.query === "function") {
+      const status = await navigator.permissions.query({ name: "geolocation" as PermissionName });
+      if (status.state === "granted" || status.state === "prompt" || status.state === "denied") {
+        return status.state;
+      }
+    }
+  } catch {
+    // Alguns navegadores móveis não suportam permissions.query('geolocation')
+  }
+  return "unknown";
+}
 
 /**
  * Calcula a distância em metros entre duas coordenadas (fórmula de Haversine).
@@ -93,21 +124,48 @@ export function classificarPrecisaoGps(precisaoMetros?: number): {
   };
 }
 
-export function formatarDistanciaLegivel(distanciaMetros?: number): string {
-  if (distanciaMetros === undefined || distanciaMetros === null) {
+export function formatarDistanciaLegivel(
+  distanciaMetros?: number,
+  incluirSufixoSede = true
+): string {
+  if (
+    distanciaMetros === undefined ||
+    distanciaMetros === null ||
+    Number.isNaN(distanciaMetros)
+  ) {
     return "Distância não medida";
   }
-  if (distanciaMetros >= 1000) {
-    return `${(distanciaMetros / 1000).toFixed(1).replace(".", ",")} km da sede`;
+  const arredondado = Math.max(0, Math.round(distanciaMetros));
+  const sufixo = incluirSufixoSede ? " da sede" : "";
+  if (arredondado >= 1000) {
+    const km = arredondado / 1000;
+    const textoKm = km >= 10 ? km.toFixed(1) : km.toFixed(2);
+    return `${textoKm.replace(".", ",")} km${sufixo}`;
   }
-  return `${distanciaMetros} m da sede`;
+  return `${arredondado} m${sufixo}`;
+}
+
+export function formatarDistanciaCurta(distanciaMetros?: number): string {
+  if (
+    distanciaMetros === undefined ||
+    distanciaMetros === null ||
+    Number.isNaN(distanciaMetros)
+  ) {
+    return "";
+  }
+  const arredondado = Math.max(0, Math.round(distanciaMetros));
+  if (arredondado >= 1000) {
+    return `${(arredondado / 1000).toFixed(1).replace(".", ",")}km`;
+  }
+  return `${arredondado}m`;
 }
 
 /**
  * Captura a geolocalização do dispositivo em tempo real no momento exato da chamada.
  */
 export function capturarGeolocalizacaoTempoReal(
-  timeoutMs = 10000
+  timeoutMs = 10000,
+  sede?: Partial<SedeEmpresaConfig>
 ): Promise<LeituraGeolocalizacao> {
   return new Promise((resolve) => {
     const agora = new Date();
@@ -116,6 +174,24 @@ export function capturarGeolocalizacaoTempoReal(
       minute: "2-digit",
       second: "2-digit",
     });
+
+    const sedeAlvo: SedeEmpresaConfig = {
+      nome: sede?.nome?.trim() || SEDE_EMPRESA_PADRAO.nome,
+      lat:
+        typeof sede?.lat === "number" && !Number.isNaN(sede.lat)
+          ? sede.lat
+          : SEDE_EMPRESA_PADRAO.lat,
+      lon:
+        typeof sede?.lon === "number" && !Number.isNaN(sede.lon)
+          ? sede.lon
+          : SEDE_EMPRESA_PADRAO.lon,
+      raioPermitidoMetros:
+        typeof sede?.raioPermitidoMetros === "number" &&
+        !Number.isNaN(sede.raioPermitidoMetros) &&
+        sede.raioPermitidoMetros > 0
+          ? sede.raioPermitidoMetros
+          : SEDE_EMPRESA_PADRAO.raioPermitidoMetros,
+    };
 
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
       resolve({
@@ -126,6 +202,7 @@ export function capturarGeolocalizacaoTempoReal(
         capturadaEmIso: agora.toISOString(),
         capturadaHoraTexto: horaTexto,
         status: "erro",
+        codigoErro: "UNSUPPORTED",
         erroMensagem: "Navegador sem suporte a geolocalização.",
         fonte: "fallback_sem_gps",
       });
@@ -148,14 +225,15 @@ export function capturarGeolocalizacaoTempoReal(
         const distanciaMetros = calcularDistanciaMetros(
           lat,
           lon,
-          SEDE_EMPRESA_PADRAO.lat,
-          SEDE_EMPRESA_PADRAO.lon
+          sedeAlvo.lat,
+          sedeAlvo.lon
         );
-        const dentroDaSede = distanciaMetros <= SEDE_EMPRESA_PADRAO.raioPermitidoMetros;
+        const dentroDaSede = distanciaMetros <= sedeAlvo.raioPermitidoMetros;
+        const distanciaTxt = formatarDistanciaLegivel(distanciaMetros);
 
         const endereco = dentroDaSede
-          ? `${SEDE_EMPRESA_PADRAO.nome} (GPS ±${precisaoMetros} m)`
-          : `Lat ${lat.toFixed(5)}, Lon ${lon.toFixed(5)} (${formatarDistanciaLegivel(distanciaMetros)})`;
+          ? `${sedeAlvo.nome} (${distanciaTxt} · GPS ±${precisaoMetros} m)`
+          : `Lat ${lat.toFixed(5)}, Lon ${lon.toFixed(5)} (${distanciaTxt})`;
 
         resolve({
           lat,
@@ -166,6 +244,7 @@ export function capturarGeolocalizacaoTempoReal(
           descricaoPrecisao: classificacao.descricao,
           distanciaMetros,
           dentroDaSede,
+          sedeNome: sedeAlvo.nome,
           endereco,
           capturadaEmIso: capturaMomento.toISOString(),
           capturadaHoraTexto: capturaHora,
@@ -181,23 +260,29 @@ export function capturarGeolocalizacaoTempoReal(
           second: "2-digit",
         });
 
+        let codigoErro: CodigoErroGps = "POSITION_UNAVAILABLE";
         let erroMensagem = "Não foi possível capturar a localização GPS.";
         if (error.code === error.PERMISSION_DENIED) {
-          erroMensagem = "Permissão de localização negada no navegador. Libere o acesso ao GPS para registrar coordenadas reais.";
+          codigoErro = "PERMISSION_DENIED";
+          erroMensagem = "Autorização de GPS negada. Libere a localização nas configurações do navegador para registrar o ponto.";
         } else if (error.code === error.POSITION_UNAVAILABLE) {
-          erroMensagem = "Sinal GPS indisponível no dispositivo neste momento.";
+          codigoErro = "POSITION_UNAVAILABLE";
+          erroMensagem = "Sinal GPS indisponível no dispositivo neste momento. Ative a localização do aparelho e tente novamente.";
         } else if (error.code === error.TIMEOUT) {
-          erroMensagem = "Tempo esgotado ao aguardar o sinal de satélite GPS.";
+          codigoErro = "TIMEOUT";
+          erroMensagem = "Tempo esgotado ao aguardar o sinal de satélite GPS. Tente novamente.";
         }
 
         resolve({
           nivelPrecisao: "indisponivel",
-          rotuloPrecisao: "GPS Indisponível",
+          rotuloPrecisao:
+            codigoErro === "PERMISSION_DENIED" ? "GPS Não Autorizado" : "GPS Indisponível",
           descricaoPrecisao: erroMensagem,
-          endereco: "Localização GPS não capturada (sem permissão ou sinal)",
+          endereco: "Localização GPS não capturada (sem autorização ou sinal)",
           capturadaEmIso: erroMomento.toISOString(),
           capturadaHoraTexto: erroHora,
           status: "erro",
+          codigoErro,
           erroMensagem,
           fonte: "fallback_sem_gps",
         });

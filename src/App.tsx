@@ -69,6 +69,7 @@ import {
   Fingerprint,
   ScanFace,
   Wallet,
+  MapPin,
 } from "lucide-react";
 import {
   ComprovantePonto,
@@ -103,6 +104,9 @@ import {
 import {
   capturarGeolocalizacaoTempoReal,
   LeituraGeolocalizacao,
+  SedeEmpresaConfig,
+  SEDE_EMPRESA_PADRAO,
+  formatarDistanciaLegivel,
 } from "./utils/geolocalizacao";
 import { usePWAInstall } from "./hooks/usePWAInstall";
 import { db, cleanForFirestore } from "./lib/firebaseClient";
@@ -663,6 +667,32 @@ export default function App() {
     return ESCALAS_INICIAIS.map(normalizarEscala);
   });
 
+  // Localização da Sede da Empresa (referência para cálculo de distância nas batidas GPS)
+  const [sedeConfig, setSedeConfig] = useState<SedeEmpresaConfig>(() => {
+    const salvo = localStorage.getItem("ac_gestor_sede");
+    if (salvo) {
+      try {
+        const parsed = JSON.parse(salvo);
+        if (parsed && typeof parsed.lat === "number" && typeof parsed.lon === "number") {
+          return {
+            nome: parsed.nome || SEDE_EMPRESA_PADRAO.nome,
+            lat: parsed.lat,
+            lon: parsed.lon,
+            raioPermitidoMetros:
+              Number(parsed.raioPermitidoMetros || parsed.raioMaximoMetros) ||
+              SEDE_EMPRESA_PADRAO.raioPermitidoMetros,
+          };
+        }
+      } catch (e) {}
+    }
+    return SEDE_EMPRESA_PADRAO;
+  });
+  const [sedeFormNome, setSedeFormNome] = useState<string>(sedeConfig.nome);
+  const [sedeFormLat, setSedeFormLat] = useState<string>(String(sedeConfig.lat));
+  const [sedeFormLon, setSedeFormLon] = useState<string>(String(sedeConfig.lon));
+  const [sedeFormRaio, setSedeFormRaio] = useState<number>(sedeConfig.raioPermitidoMetros);
+  const [capturandoSedeGps, setCapturandoSedeGps] = useState<boolean>(false);
+
   // Sincronização em tempo real com Firestore (Sincroniza entre celulares e computadores)
   useEffect(() => {
     const unsubColabs = onSnapshot(collection(db, "colaboradores"), (snapshot) => {
@@ -737,12 +767,66 @@ export default function App() {
       console.warn("Firestore snapshot fechamentos error:", err);
     });
 
+    const unsubSede = onSnapshot(
+      doc(db, "configuracoes", "sede"),
+      (docSnap) => {
+        if (docSnap.exists()) {
+          const d = docSnap.data();
+          const novaSede: SedeEmpresaConfig = {
+            nome: d.nome || SEDE_EMPRESA_PADRAO.nome,
+            lat: typeof d.lat === "number" ? d.lat : SEDE_EMPRESA_PADRAO.lat,
+            lon: typeof d.lon === "number" ? d.lon : SEDE_EMPRESA_PADRAO.lon,
+            raioPermitidoMetros:
+              typeof d.raioPermitidoMetros === "number"
+                ? d.raioPermitidoMetros
+                : typeof d.raioMaximoMetros === "number"
+                ? d.raioMaximoMetros
+                : SEDE_EMPRESA_PADRAO.raioPermitidoMetros,
+          };
+          setSedeConfig(novaSede);
+          setSedeFormNome(novaSede.nome);
+          setSedeFormLat(String(novaSede.lat));
+          setSedeFormLon(String(novaSede.lon));
+          setSedeFormRaio(novaSede.raioPermitidoMetros);
+          localStorage.setItem("ac_gestor_sede", JSON.stringify(novaSede));
+        }
+      },
+      (err) => {
+        console.warn("Firestore snapshot sede error:", err);
+      }
+    );
+
+    fetch("/api/sede")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((dados) => {
+        if (dados && typeof dados.lat === "number" && typeof dados.lon === "number") {
+          const sedeSrv: SedeEmpresaConfig = {
+            nome: dados.nome || SEDE_EMPRESA_PADRAO.nome,
+            lat: dados.lat,
+            lon: dados.lon,
+            raioPermitidoMetros:
+              Number(dados.raioMaximoMetros || dados.raioPermitidoMetros) ||
+              SEDE_EMPRESA_PADRAO.raioPermitidoMetros,
+          };
+          setSedeConfig((prev) => {
+            if (localStorage.getItem("ac_gestor_sede")) return prev;
+            setSedeFormNome(sedeSrv.nome);
+            setSedeFormLat(String(sedeSrv.lat));
+            setSedeFormLon(String(sedeSrv.lon));
+            setSedeFormRaio(sedeSrv.raioPermitidoMetros);
+            return sedeSrv;
+          });
+        }
+      })
+      .catch(() => {});
+
     return () => {
       unsubColabs();
       unsubEscalas();
       unsubSolic();
       unsubComp();
       unsubFech();
+      unsubSede();
     };
   }, []);
   const [filtroEscalas, setFiltroEscalas] = useState<string>("");
@@ -797,6 +881,8 @@ export default function App() {
     hora: string;
     rotuloPrecisao?: string;
     precisaoMetros?: number;
+    distanciaMetros?: number;
+    dentroDaSede?: boolean;
   } | null>(null);
   
   // Seleção e parâmetros de upload
@@ -2365,6 +2451,79 @@ export default function App() {
     }
   };
 
+  const handleSalvarSedeConfig = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const latNum = parseFloat(String(sedeFormLat).replace(",", "."));
+    const lonNum = parseFloat(String(sedeFormLon).replace(",", "."));
+    const raioNum = Math.max(20, Number(sedeFormRaio) || SEDE_EMPRESA_PADRAO.raioPermitidoMetros);
+
+    if (Number.isNaN(latNum) || Number.isNaN(lonNum)) {
+      showToast("erro", "Coordenadas Inválidas", "Informe valores numéricos válidos para Latitude e Longitude da sede.");
+      return;
+    }
+
+    const novaSede: SedeEmpresaConfig = {
+      nome: sedeFormNome.trim() || SEDE_EMPRESA_PADRAO.nome,
+      lat: Number(latNum.toFixed(6)),
+      lon: Number(lonNum.toFixed(6)),
+      raioPermitidoMetros: raioNum,
+    };
+
+    setSedeConfig(novaSede);
+    localStorage.setItem("ac_gestor_sede", JSON.stringify(novaSede));
+
+    setDoc(
+      doc(db, "configuracoes", "sede"),
+      cleanForFirestore({
+        id: "sede",
+        ...novaSede,
+        raioMaximoMetros: novaSede.raioPermitidoMetros,
+      }),
+      { merge: true }
+    ).catch(() => {});
+
+    fetch("/api/sede", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nome: novaSede.nome,
+        lat: novaSede.lat,
+        lon: novaSede.lon,
+        raioMaximoMetros: novaSede.raioPermitidoMetros,
+      }),
+    }).catch(() => {});
+
+    showToast(
+      "sucesso",
+      "Sede da Empresa Atualizada",
+      `${novaSede.nome} · Raio permitido de ${novaSede.raioPermitidoMetros} m.`
+    );
+  };
+
+  const handleCapturarSedeComGpsAtual = async () => {
+    setCapturandoSedeGps(true);
+    try {
+      const gps = await capturarGeolocalizacaoTempoReal(10000, sedeConfig);
+      if (gps.status !== "sucesso" || gps.lat === undefined || gps.lon === undefined) {
+        showToast(
+          "erro",
+          "GPS Não Autorizado",
+          gps.erroMensagem || "Libere a permissão de GPS no navegador para capturar as coordenadas da sede."
+        );
+        return;
+      }
+      setSedeFormLat(String(gps.lat));
+      setSedeFormLon(String(gps.lon));
+      showToast(
+        "sucesso",
+        "Coordenadas Capturadas",
+        `Lat ${gps.lat}, Lon ${gps.lon} (±${gps.precisaoMetros} m). Clique em Salvar Sede para aplicar.`
+      );
+    } finally {
+      setCapturandoSedeGps(false);
+    }
+  };
+
   const handlePortalBaterPonto = async (
     campo: CampoPortalBatida,
     geoPreCapturada?: LeituraGeolocalizacao
@@ -2375,7 +2534,18 @@ export default function App() {
       return;
     }
 
-    const leituraGps = geoPreCapturada || (await capturarGeolocalizacaoTempoReal(10000));
+    const leituraGps = geoPreCapturada || (await capturarGeolocalizacaoTempoReal(10000, sedeConfig));
+
+    // Obrigatoriedade da autorização e captura real do GPS antes de registrar qualquer batida
+    if (leituraGps.status !== "sucesso" || leituraGps.lat === undefined || leituraGps.lon === undefined) {
+      showToast(
+        "erro",
+        "Autorização de GPS Obrigatória",
+        leituraGps.erroMensagem ||
+          "Autorize o GPS do dispositivo para registrar o ponto e calcular a distância até a sede."
+      );
+      return;
+    }
 
     const agora = new Date();
     const horaStr = `${String(agora.getHours()).padStart(2, "0")}:${String(agora.getMinutes()).padStart(2, "0")}`;
@@ -2453,6 +2623,8 @@ export default function App() {
       hora: horaStr,
       rotuloPrecisao: leituraGps.rotuloPrecisao,
       precisaoMetros: leituraGps.precisaoMetros,
+      distanciaMetros: leituraGps.distanciaMetros,
+      dentroDaSede: leituraGps.dentroDaSede,
     });
 
     const dataFormatada = `${String(dias[diaIndex].dia).padStart(2, "0")}/${mesAno}`;
@@ -2482,6 +2654,8 @@ export default function App() {
         lat: leituraGps.lat,
         lon: leituraGps.lon,
         distanciaMetros: leituraGps.distanciaMetros,
+        dentroDaSede: leituraGps.dentroDaSede,
+        sedeNome: leituraGps.sedeNome || sedeConfig.nome,
         precisaoMetros: leituraGps.precisaoMetros,
         nivelPrecisao: leituraGps.nivelPrecisao,
         capturadaEmTempoReal: leituraGps.fonte === "gps_tempo_real",
@@ -2503,14 +2677,13 @@ export default function App() {
       body: JSON.stringify(novoComprovante),
     }).catch(() => {});
 
-    const detalheGps =
-      leituraGps.fonte === "gps_tempo_real"
-        ? `GPS: ${leituraGps.rotuloPrecisao}${
-            leituraGps.precisaoMetros !== undefined ? ` (±${leituraGps.precisaoMetros} m)` : ""
-          }.`
-        : `${leituraGps.erroMensagem || "Sem sinal GPS no dispositivo."}`;
+    const distanciaTexto = formatarDistanciaLegivel(leituraGps.distanciaMetros);
+    const localTexto = leituraGps.dentroDaSede ? "Na sede" : "Local externo";
+    const detalheGps = `${distanciaTexto} (${localTexto})${
+      leituraGps.precisaoMetros !== undefined ? ` · GPS ±${leituraGps.precisaoMetros} m` : ""
+    }.`;
 
-    showToast("sucesso", "Ponto Registrado!", `${tipoLegivel} às ${horaStr}. ${detalheGps}`);
+    showToast("sucesso", "Ponto Registrado!", `${tipoLegivel} às ${horaStr} · ${detalheGps}`);
   };
 
   // Envio de Nova Solicitação de Ajuste / Atestado Médico
@@ -5988,6 +6161,19 @@ export default function App() {
                               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                               <span>
                                 {portalSucessoModal.tipo} registrada às <strong className="font-mono tabular-nums text-white">{portalSucessoModal.hora}</strong>
+                                {portalSucessoModal.distanciaMetros !== undefined && (
+                                  <>
+                                    {" · "}
+                                    <strong className={portalSucessoModal.dentroDaSede === false ? "text-amber-300" : "text-emerald-200"}>
+                                      {formatarDistanciaLegivel(portalSucessoModal.distanciaMetros)}
+                                    </strong>
+                                    {portalSucessoModal.dentroDaSede !== undefined && (
+                                      <span className="text-slate-300">
+                                        {portalSucessoModal.dentroDaSede ? " (Na sede)" : " (Local externo)"}
+                                      </span>
+                                    )}
+                                  </>
+                                )}
                                 {portalSucessoModal.precisaoMetros !== undefined ? ` · GPS ±${portalSucessoModal.precisaoMetros}m` : ""}
                               </span>
                             </div>
@@ -6007,6 +6193,7 @@ export default function App() {
                           dataReferenciaStr={dataRefFormatada}
                           batidaDoDia={batidaDiaPortal}
                           comprovantesDoDia={comprovantesDiaPortal}
+                          sedeConfig={sedeConfig}
                           onRegistrarBatidaComGps={handlePortalBaterPonto}
                         />
 
@@ -7499,6 +7686,82 @@ export default function App() {
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* SEÇÃO DE LOCALIZAÇÃO DA SEDE DA EMPRESA (GPS) */}
+            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-5">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <MapPin className="w-5 h-5 text-emerald-400" /> Localização da Sede da Empresa (Referência GPS)
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Cada batida de ponto exige autorização do GPS do colaborador e calcula automaticamente a distância exata até estas coordenadas.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={capturandoSedeGps}
+                  onClick={handleCapturarSedeComGpsAtual}
+                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-sky-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  <span>{capturandoSedeGps ? "Capturando GPS..." : "Usar Minha Localização Atual"}</span>
+                </button>
+              </div>
+
+              <form onSubmit={handleSalvarSedeConfig} className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs">
+                <div className="sm:col-span-5">
+                  <label className="block text-slate-400 font-semibold mb-1">Nome / Endereço da Sede</label>
+                  <input
+                    type="text"
+                    value={sedeFormNome}
+                    onChange={(e) => setSedeFormNome(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
+                    required
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-slate-400 font-semibold mb-1">Latitude</label>
+                  <input
+                    type="text"
+                    value={sedeFormLat}
+                    onChange={(e) => setSedeFormLat(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-500"
+                    required
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-slate-400 font-semibold mb-1">Longitude</label>
+                  <input
+                    type="text"
+                    value={sedeFormLon}
+                    onChange={(e) => setSedeFormLon(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-500"
+                    required
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-slate-400 font-semibold mb-1">Raio Sede (metros)</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={20}
+                      max={5000}
+                      value={sedeFormRaio}
+                      onChange={(e) => setSedeFormRaio(Math.max(20, parseInt(e.target.value, 10) || 200))}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono text-center focus:outline-none focus:border-emerald-500"
+                      required
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold shrink-0 cursor-pointer"
+                    >
+                      Salvar
+                    </button>
+                  </div>
+                </div>
+              </form>
             </div>
 
             {/* SEÇÃO DE FERIADOS FIXOS RECORRENTES ANUAIS */}

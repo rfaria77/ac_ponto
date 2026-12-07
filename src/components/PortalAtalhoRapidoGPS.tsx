@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import {
   Clock,
   MapPin,
@@ -8,13 +8,17 @@ import {
   Loader2,
   Navigation,
   Check,
+  ShieldAlert,
 } from "lucide-react";
 import { BatidaDia } from "../lib/calculosPonto";
 import { ComprovantePonto } from "../utils/comprovantePonto";
 import {
   LeituraGeolocalizacao,
-  NivelPrecisaoGps,
+  PermissaoGpsStatus,
+  SedeEmpresaConfig,
+  SEDE_EMPRESA_PADRAO,
   capturarGeolocalizacaoTempoReal,
+  consultarPermissaoGps,
   formatarDistanciaLegivel,
 } from "../utils/geolocalizacao";
 
@@ -65,6 +69,7 @@ interface PortalAtalhoRapidoGPSProps {
   dataReferenciaStr: string; // DD/MM/AAAA
   batidaDoDia?: BatidaDia;
   comprovantesDoDia: ComprovantePonto[];
+  sedeConfig?: SedeEmpresaConfig;
   onRegistrarBatidaComGps: (
     campo: CampoPortalBatida,
     leituraGps: LeituraGeolocalizacao
@@ -98,32 +103,87 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
   dataReferenciaStr,
   batidaDoDia,
   comprovantesDoDia,
+  sedeConfig,
   onRegistrarBatidaComGps,
 }) => {
+  const sedeAtiva = sedeConfig || SEDE_EMPRESA_PADRAO;
+  const [permissaoGps, setPermissaoGps] = useState<PermissaoGpsStatus>("unknown");
   const [leituraGps, setLeituraGps] = useState<LeituraGeolocalizacao | null>(null);
   const [verificandoSinal, setVerificandoSinal] = useState<boolean>(false);
   const [campoCapturando, setCampoCapturando] = useState<CampoPortalBatida | null>(null);
 
-  const verificarSinalGps = async () => {
-    if (verificandoSinal || campoCapturando) return;
+  const verificarSinalGps = useCallback(async () => {
     setVerificandoSinal(true);
-    const leitura = await capturarGeolocalizacaoTempoReal(8000);
-    setLeituraGps(leitura);
-    setVerificandoSinal(false);
-  };
+    try {
+      const permAntes = await consultarPermissaoGps();
+      setPermissaoGps(permAntes);
+      const leitura = await capturarGeolocalizacaoTempoReal(9000, sedeAtiva);
+      setLeituraGps(leitura);
+      if (leitura.status === "sucesso") {
+        setPermissaoGps("granted");
+      } else if (leitura.codigoErro === "PERMISSION_DENIED") {
+        setPermissaoGps("denied");
+      } else if (leitura.codigoErro === "UNSUPPORTED") {
+        setPermissaoGps("unsupported");
+      }
+      return leitura;
+    } finally {
+      setVerificandoSinal(false);
+    }
+  }, [sedeAtiva]);
 
   useEffect(() => {
     let ativo = true;
-    setVerificandoSinal(true);
-    capturarGeolocalizacaoTempoReal(8000).then((leitura) => {
+    let permObj: PermissionStatus | null = null;
+    let handleChange: (() => void) | null = null;
+
+    const inicializarGps = async () => {
+      const status = await consultarPermissaoGps();
       if (!ativo) return;
-      setLeituraGps(leitura);
-      setVerificandoSinal(false);
-    });
+      setPermissaoGps(status);
+
+      // Se o navegador já concedeu permissão (ou não informa previamente), captura sinal imediatamente.
+      // Se estiver em "prompt", tenta disparar solicitação ao abrir o portal ou mantém aviso claro se bloqueado.
+      if (status !== "denied" && status !== "unsupported") {
+        setVerificandoSinal(true);
+        const leitura = await capturarGeolocalizacaoTempoReal(9000, sedeAtiva);
+        if (!ativo) return;
+        setLeituraGps(leitura);
+        if (leitura.status === "sucesso") {
+          setPermissaoGps("granted");
+        } else if (leitura.codigoErro === "PERMISSION_DENIED") {
+          setPermissaoGps("denied");
+        }
+        setVerificandoSinal(false);
+      }
+
+      try {
+        if (typeof navigator !== "undefined" && navigator.permissions?.query) {
+          permObj = await navigator.permissions.query({ name: "geolocation" as PermissionName });
+          handleChange = () => {
+            if (!ativo || !permObj) return;
+            const novoEstado = permObj.state as PermissaoGpsStatus;
+            setPermissaoGps(novoEstado);
+            if (novoEstado === "granted") {
+              verificarSinalGps();
+            }
+          };
+          permObj.addEventListener?.("change", handleChange);
+        }
+      } catch {
+        // Ignora se Permissions API não estiver disponível
+      }
+    };
+
+    inicializarGps();
+
     return () => {
       ativo = false;
+      if (permObj && handleChange) {
+        permObj.removeEventListener?.("change", handleChange);
+      }
     };
-  }, [colaboradorId]);
+  }, [colaboradorId, sedeAtiva.lat, sedeAtiva.lon, sedeAtiva.raioPermitidoMetros]);
 
   // Identifica automaticamente qual é a próxima batida pendente
   const proximaEtapa: EtapaBatidaConfig | null =
@@ -137,8 +197,18 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
     if (campoCapturando) return;
     setCampoCapturando(campo);
     try {
-      const gpsNoMomentoDoClique = await capturarGeolocalizacaoTempoReal(10000);
+      // Solicita/captura GPS em tempo real no momento exato do clique
+      const gpsNoMomentoDoClique = await capturarGeolocalizacaoTempoReal(10000, sedeAtiva);
       setLeituraGps(gpsNoMomentoDoClique);
+
+      if (gpsNoMomentoDoClique.status === "sucesso") {
+        setPermissaoGps("granted");
+      } else if (gpsNoMomentoDoClique.codigoErro === "PERMISSION_DENIED") {
+        setPermissaoGps("denied");
+      } else if (gpsNoMomentoDoClique.codigoErro === "UNSUPPORTED") {
+        setPermissaoGps("unsupported");
+      }
+
       await onRegistrarBatidaComGps(campo, gpsNoMomentoDoClique);
     } finally {
       setCampoCapturando(null);
@@ -146,13 +216,76 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
   };
 
   const buscandoGps = verificandoSinal || campoCapturando !== null;
+  const gpsAutorizadoEAtivo =
+    leituraGps?.status === "sucesso" && leituraGps.lat !== undefined && leituraGps.lon !== undefined;
+  const precisaAutorizarGps =
+    permissaoGps === "prompt" ||
+    permissaoGps === "denied" ||
+    permissaoGps === "unsupported" ||
+    leituraGps?.status === "erro";
 
   const obterComprovanteDaEtapa = (tipoBatida: ComprovantePonto["tipoBatida"]) => {
-    return comprovantesDoDia.find((c) => c.tipoBatida === tipoBatida);
+    const daEtapa = comprovantesDoDia.filter((c) => c.tipoBatida === tipoBatida);
+    if (daEtapa.length === 0) return undefined;
+    return daEtapa.sort((a, b) =>
+      String(b.timestampIso || "").localeCompare(String(a.timestampIso || ""))
+    )[0];
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Aviso de Autorização Obrigatória de GPS (exibido apenas quando pendente, negado ou sem sinal) */}
+      {precisaAutorizarGps && !buscandoGps && (
+        <div
+          className={`rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+            permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
+              ? "bg-rose-950/40 border-rose-500/40 text-rose-200"
+              : "bg-amber-950/40 border-amber-500/40 text-amber-200"
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
+                  ? "text-rose-400"
+                  : "text-amber-400"
+              }`}
+            />
+            <div className="space-y-0.5">
+              <div className="font-bold text-white">
+                {permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
+                  ? "Autorização de GPS bloqueada no navegador"
+                  : "Autorize o GPS para registrar o ponto"}
+              </div>
+              <p className="text-[11px] opacity-90 leading-relaxed">
+                {permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
+                  ? "Para bater o ponto e registrar a distância até a sede, toque no cadeado da barra de endereço do navegador, libere 'Localização' e tente novamente."
+                  : leituraGps?.erroMensagem ||
+                    "É obrigatório autorizar a localização GPS para validar cada batida e informar a distância da sede."}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => verificarSinalGps()}
+            disabled={buscandoGps}
+            className={`px-3.5 py-2 rounded-xl font-bold text-xs shrink-0 flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
+                ? "bg-rose-600 hover:bg-rose-500 text-white"
+                : "bg-amber-500 hover:bg-amber-400 text-slate-950"
+            }`}
+          >
+            <MapPin className="w-3.5 h-3.5" />
+            <span>
+              {permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
+                ? "Tentar Novamente"
+                : "Autorizar GPS"}
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* 1. Terminal Central: Relógio + Ação Principal com GPS Integrado */}
       <div className="bg-slate-950/70 border border-slate-800 rounded-3xl p-6 sm:p-8 flex flex-col items-center justify-center text-center space-y-5 shadow-inner relative overflow-hidden">
         {/* Glow sutil */}
@@ -162,7 +295,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
         <RelogioPortalAtual />
 
         {/* Botão de Ação Principal (Hero Action) */}
-        <div className="w-full max-w-sm space-y-2">
+        <div className="w-full max-w-sm space-y-2.5">
           {proximaEtapa ? (
             <button
               type="button"
@@ -173,12 +306,16 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
               {campoCapturando === proximaEtapa.campo ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>Obtendo GPS e Registrando...</span>
+                  <span>Solicitando GPS e Registrando...</span>
                 </>
               ) : (
                 <>
                   <Navigation className="w-5 h-5" />
-                  <span>Registrar {proximaEtapa.titulo}</span>
+                  <span>
+                    {gpsAutorizadoEAtivo
+                      ? `Registrar ${proximaEtapa.titulo}`
+                      : `Autorizar GPS e Registrar ${proximaEtapa.titulo}`}
+                  </span>
                 </>
               )}
             </button>
@@ -189,36 +326,47 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
             </div>
           )}
 
-          {/* Status do GPS (Discreto, 1 linha, sem poluição) */}
+          {/* Status do GPS + Distância atual até a Sede */}
           <div className="flex items-center justify-center gap-2 text-xs text-slate-400">
-            {buscandoGps && !leituraGps ? (
+            {buscandoGps ? (
               <span className="flex items-center gap-1.5 text-sky-400">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Verificando sinal GPS...</span>
+                <span>Obtendo autorização e sinal GPS...</span>
               </span>
-            ) : leituraGps?.nivelPrecisao === "indisponivel" ? (
+            ) : leituraGps?.status === "erro" || leituraGps?.nivelPrecisao === "indisponivel" ? (
               <span className="flex items-center gap-1.5 text-amber-400">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>GPS Indisponível (sem permissão)</span>
+                <span>GPS obrigatório não autorizado</span>
               </span>
             ) : leituraGps ? (
-              <span className="flex items-center gap-1.5 text-slate-300">
-                <MapPin className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <span>
-                  {leituraGps.dentroDaSede ? "Na sede" : "Local externo"}
-                  {leituraGps.precisaoMetros !== undefined && ` · ±${leituraGps.precisaoMetros}m`}
+              <span className="flex flex-wrap items-center justify-center gap-1.5 text-slate-300">
+                <MapPin
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    leituraGps.dentroDaSede ? "text-emerald-400" : "text-amber-400"
+                  }`}
+                />
+                <span className="font-semibold text-white">
+                  {formatarDistanciaLegivel(leituraGps.distanciaMetros)}
                 </span>
                 <span className="text-slate-500">·</span>
-                <span className="text-[11px] text-emerald-400 font-medium">GPS Ativo</span>
+                <span className={leituraGps.dentroDaSede ? "text-emerald-400" : "text-amber-400"}>
+                  {leituraGps.dentroDaSede ? "Na sede" : "Local externo"}
+                </span>
+                {leituraGps.precisaoMetros !== undefined && (
+                  <>
+                    <span className="text-slate-500">·</span>
+                    <span>±{leituraGps.precisaoMetros}m</span>
+                  </>
+                )}
               </span>
             ) : null}
 
             <button
               type="button"
               disabled={buscandoGps}
-              onClick={verificarSinalGps}
-              className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-40"
-              title="Calibrar sinal GPS"
+              onClick={() => verificarSinalGps()}
+              className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-40 cursor-pointer"
+              title="Atualizar sinal GPS e distância da sede"
             >
               <RefreshCw className={`w-3 h-3 ${verificandoSinal ? "animate-spin" : ""}`} />
             </button>
@@ -226,7 +374,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
         </div>
       </div>
 
-      {/* 2. Timeline das 4 Batidas do Dia (Design Linear, Limpo e Intuitivo) */}
+      {/* 2. Timeline das 4 Batidas do Dia com Distância Individual da Sede */}
       <div className="space-y-3">
         <div className="flex items-center justify-between text-xs text-slate-400 px-1">
           <span className="font-semibold text-slate-300">
@@ -245,6 +393,8 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
             const estaCapturandoEsta = campoCapturando === etapa.campo;
             const compEtapa = obterComprovanteDaEtapa(etapa.tipoComprovante);
             const precisaoEtapa = compEtapa?.geolocalizacao?.precisaoMetros;
+            const distanciaEtapa = compEtapa?.geolocalizacao?.distanciaMetros;
+            const dentroSedeEtapa = compEtapa?.geolocalizacao?.dentroDaSede;
 
             return (
               <div
@@ -291,13 +441,36 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
                   <div className="text-lg font-mono tabular-nums font-bold text-white">
                     {jaRegistrada ? horaRegistrada : "--:--"}
                   </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5 truncate">
+                  <div className="text-[10px] text-slate-400 mt-1 space-y-0.5">
                     {jaRegistrada ? (
-                      <span className="text-emerald-400">
-                        Gravado {precisaoEtapa !== undefined ? `(±${precisaoEtapa}m)` : ""}
-                      </span>
+                      <>
+                        {distanciaEtapa !== undefined ? (
+                          <div
+                            className={`flex items-center gap-1 font-medium truncate ${
+                              dentroSedeEtapa === false ? "text-amber-400" : "text-emerald-400"
+                            }`}
+                            title={`${formatarDistanciaLegivel(distanciaEtapa)}${
+                              precisaoEtapa !== undefined ? ` · Precisão ±${precisaoEtapa}m` : ""
+                            }`}
+                          >
+                            <MapPin className="w-3 h-3 shrink-0" />
+                            <span className="truncate">
+                              {formatarDistanciaLegivel(distanciaEtapa)}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-emerald-400 block truncate">
+                            Gravado {precisaoEtapa !== undefined ? `(±${precisaoEtapa}m)` : ""}
+                          </span>
+                        )}
+                        {distanciaEtapa !== undefined && precisaoEtapa !== undefined && (
+                          <div className="text-[9px] text-slate-500 truncate">
+                            {dentroSedeEtapa === false ? "Local externo" : "Na sede"} · ±{precisaoEtapa}m
+                          </div>
+                        )}
+                      </>
                     ) : ehProxima ? (
-                      <span className="text-sky-300 font-medium">Clique para bater</span>
+                      <span className="text-sky-300 font-medium">Clique para bater (GPS)</span>
                     ) : (
                       <span>Aguardando</span>
                     )}
