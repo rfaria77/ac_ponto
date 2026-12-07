@@ -70,6 +70,7 @@ interface PortalAtalhoRapidoGPSProps {
   batidaDoDia?: BatidaDia;
   comprovantesDoDia: ComprovantePonto[];
   sedeConfig?: SedeEmpresaConfig;
+  onFeedbackGps?: (tipo: "sucesso" | "erro" | "aviso", titulo: string, msg: string) => void;
   onRegistrarBatidaComGps: (
     campo: CampoPortalBatida,
     leituraGps: LeituraGeolocalizacao
@@ -104,6 +105,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
   batidaDoDia,
   comprovantesDoDia,
   sedeConfig,
+  onFeedbackGps,
   onRegistrarBatidaComGps,
 }) => {
   const sedeAtiva = sedeConfig || SEDE_EMPRESA_PADRAO;
@@ -112,25 +114,62 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
   const [verificandoSinal, setVerificandoSinal] = useState<boolean>(false);
   const [campoCapturando, setCampoCapturando] = useState<CampoPortalBatida | null>(null);
 
-  const verificarSinalGps = useCallback(async () => {
-    setVerificandoSinal(true);
-    try {
-      const permAntes = await consultarPermissaoGps();
-      setPermissaoGps(permAntes);
-      const leitura = await capturarGeolocalizacaoTempoReal(9000, sedeAtiva);
-      setLeituraGps(leitura);
-      if (leitura.status === "sucesso") {
-        setPermissaoGps("granted");
-      } else if (leitura.codigoErro === "PERMISSION_DENIED") {
-        setPermissaoGps("denied");
-      } else if (leitura.codigoErro === "UNSUPPORTED") {
-        setPermissaoGps("unsupported");
+  // Importante: inicia capturarGeolocalizacaoTempoReal SINCRONAMENTE no clique (sem await antes)
+  // para preservar o gesto do usuário exigido por iOS/Android/Safari ao abrir o pedido de permissão.
+  const solicitarAutorizacaoLocalizacao = useCallback(
+    async (mostrarFeedback = false) => {
+      setVerificandoSinal(true);
+      try {
+        const leitura = await capturarGeolocalizacaoTempoReal(10000, sedeAtiva);
+        setLeituraGps(leitura);
+
+        if (leitura.status === "sucesso") {
+          setPermissaoGps("granted");
+          if (mostrarFeedback && onFeedbackGps) {
+            onFeedbackGps(
+              "sucesso",
+              "Localização Autorizada",
+              `GPS ativo (${formatarDistanciaLegivel(leitura.distanciaMetros)}${
+                leitura.precisaoMetros !== undefined ? ` · ±${leitura.precisaoMetros} m` : ""
+              }).`
+            );
+          }
+        } else if (leitura.codigoErro === "PERMISSION_DENIED") {
+          setPermissaoGps("denied");
+          if (mostrarFeedback && onFeedbackGps) {
+            onFeedbackGps(
+              "erro",
+              "Autorização de Localização Negada",
+              "Ative a localização nas configurações do navegador/aparelho e toque para tentar novamente."
+            );
+          }
+        } else if (leitura.codigoErro === "UNSUPPORTED") {
+          setPermissaoGps("unsupported");
+          if (mostrarFeedback && onFeedbackGps) {
+            onFeedbackGps(
+              "erro",
+              "GPS Não Suportado",
+              "Este dispositivo ou navegador não oferece suporte à geolocalização."
+            );
+          }
+        } else {
+          const permAtual = await consultarPermissaoGps();
+          setPermissaoGps(permAtual);
+          if (mostrarFeedback && onFeedbackGps) {
+            onFeedbackGps(
+              "aviso",
+              "Sinal GPS Indisponível",
+              leitura.erroMensagem || "Verifique se o GPS do dispositivo está ligado e tente novamente."
+            );
+          }
+        }
+        return leitura;
+      } finally {
+        setVerificandoSinal(false);
       }
-      return leitura;
-    } finally {
-      setVerificandoSinal(false);
-    }
-  }, [sedeAtiva]);
+    },
+    [sedeAtiva, onFeedbackGps]
+  );
 
   useEffect(() => {
     let ativo = true;
@@ -142,17 +181,22 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
       if (!ativo) return;
       setPermissaoGps(status);
 
-      // Se o navegador já concedeu permissão (ou não informa previamente), captura sinal imediatamente.
-      // Se estiver em "prompt", tenta disparar solicitação ao abrir o portal ou mantém aviso claro se bloqueado.
-      if (status !== "denied" && status !== "unsupported") {
+      // Se já autorizado (ou desconhecido em navegadores sem Permissions API), tenta capturar sem bloquear.
+      // Se estiver em "prompt", aguarda o clique explícito no botão de autorização para abrir o prompt nativo.
+      if (status === "granted" || status === "unknown") {
         setVerificandoSinal(true);
-        const leitura = await capturarGeolocalizacaoTempoReal(9000, sedeAtiva);
+        const leitura = await capturarGeolocalizacaoTempoReal(
+          status === "granted" ? 9000 : 4000,
+          sedeAtiva
+        );
         if (!ativo) return;
         setLeituraGps(leitura);
         if (leitura.status === "sucesso") {
           setPermissaoGps("granted");
         } else if (leitura.codigoErro === "PERMISSION_DENIED") {
           setPermissaoGps("denied");
+        } else if (leitura.codigoErro === "UNSUPPORTED") {
+          setPermissaoGps("unsupported");
         }
         setVerificandoSinal(false);
       }
@@ -165,7 +209,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
             const novoEstado = permObj.state as PermissaoGpsStatus;
             setPermissaoGps(novoEstado);
             if (novoEstado === "granted") {
-              verificarSinalGps();
+              solicitarAutorizacaoLocalizacao(false);
             }
           };
           permObj.addEventListener?.("change", handleChange);
@@ -197,7 +241,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
     if (campoCapturando) return;
     setCampoCapturando(campo);
     try {
-      // Solicita/captura GPS em tempo real no momento exato do clique
+      // Solicita/captura GPS em tempo real no momento exato do clique (síncrono no clique)
       const gpsNoMomentoDoClique = await capturarGeolocalizacaoTempoReal(10000, sedeAtiva);
       setLeituraGps(gpsNoMomentoDoClique);
 
@@ -218,11 +262,15 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
   const buscandoGps = verificandoSinal || campoCapturando !== null;
   const gpsAutorizadoEAtivo =
     leituraGps?.status === "sucesso" && leituraGps.lat !== undefined && leituraGps.lon !== undefined;
+  const bloqueadoNoNavegador =
+    permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED";
   const precisaAutorizarGps =
-    permissaoGps === "prompt" ||
-    permissaoGps === "denied" ||
-    permissaoGps === "unsupported" ||
-    leituraGps?.status === "erro";
+    !gpsAutorizadoEAtivo &&
+    (permissaoGps === "prompt" ||
+      permissaoGps === "denied" ||
+      permissaoGps === "unsupported" ||
+      leituraGps?.status === "erro" ||
+      !leituraGps);
 
   const obterComprovanteDaEtapa = (tipoBatida: ComprovantePonto["tipoBatida"]) => {
     const daEtapa = comprovantesDoDia.filter((c) => c.tipoBatida === tipoBatida);
@@ -234,11 +282,11 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Aviso de Autorização Obrigatória de GPS (exibido apenas quando pendente, negado ou sem sinal) */}
+      {/* Aviso + Botão explícito de Autorização da Localização do Dispositivo */}
       {precisaAutorizarGps && !buscandoGps && (
         <div
           className={`rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
-            permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
+            bloqueadoNoNavegador
               ? "bg-rose-950/40 border-rose-500/40 text-rose-200"
               : "bg-amber-950/40 border-amber-500/40 text-amber-200"
           }`}
@@ -246,41 +294,37 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
           <div className="flex items-start gap-2.5">
             <ShieldAlert
               className={`w-4 h-4 shrink-0 mt-0.5 ${
-                permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
-                  ? "text-rose-400"
-                  : "text-amber-400"
+                bloqueadoNoNavegador ? "text-rose-400" : "text-amber-400"
               }`}
             />
             <div className="space-y-0.5">
               <div className="font-bold text-white">
-                {permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
-                  ? "Autorização de GPS bloqueada no navegador"
-                  : "Autorize o GPS para registrar o ponto"}
+                {bloqueadoNoNavegador
+                  ? "Localização bloqueada no dispositivo/navegador"
+                  : "Ative a localização do dispositivo para bater o ponto"}
               </div>
               <p className="text-[11px] opacity-90 leading-relaxed">
-                {permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
-                  ? "Para bater o ponto e registrar a distância até a sede, toque no cadeado da barra de endereço do navegador, libere 'Localização' e tente novamente."
+                {bloqueadoNoNavegador
+                  ? "Libere a permissão de Localização nas configurações do aparelho ou no ícone de cadeado da barra de endereço e clique ao lado para testar novamente."
                   : leituraGps?.erroMensagem ||
-                    "É obrigatório autorizar a localização GPS para validar cada batida e informar a distância da sede."}
+                    "Toque no botão ao lado para solicitar ao dispositivo a autorização de localização (GPS)."}
               </p>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={() => verificarSinalGps()}
+            onClick={() => solicitarAutorizacaoLocalizacao(true)}
             disabled={buscandoGps}
-            className={`px-3.5 py-2 rounded-xl font-bold text-xs shrink-0 flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-              permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
+            className={`px-4 py-2.5 rounded-xl font-bold text-xs shrink-0 flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              bloqueadoNoNavegador
                 ? "bg-rose-600 hover:bg-rose-500 text-white"
-                : "bg-amber-500 hover:bg-amber-400 text-slate-950"
+                : "bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/20"
             }`}
           >
             <MapPin className="w-3.5 h-3.5" />
             <span>
-              {permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED"
-                ? "Tentar Novamente"
-                : "Autorizar GPS"}
+              {bloqueadoNoNavegador ? "Tentar Novamente" : "Ativar Localização (GPS)"}
             </span>
           </button>
         </div>
@@ -294,8 +338,8 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
         {/* Relógio Digital */}
         <RelogioPortalAtual />
 
-        {/* Botão de Ação Principal (Hero Action) */}
-        <div className="w-full max-w-sm space-y-2.5">
+        {/* Botão de Ação Principal (Hero Action) + Botão de Autorização/Atualização de Localização */}
+        <div className="w-full max-w-sm space-y-3">
           {proximaEtapa ? (
             <button
               type="button"
@@ -326,20 +370,15 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
             </div>
           )}
 
-          {/* Status do GPS + Distância atual até a Sede */}
-          <div className="flex items-center justify-center gap-2 text-xs text-slate-400">
+          {/* Status do GPS + Botão dedicado para solicitar/atualizar permissão de localização */}
+          <div className="flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
             {buscandoGps ? (
               <span className="flex items-center gap-1.5 text-sky-400">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Obtendo autorização e sinal GPS...</span>
+                <span>Solicitando localização do dispositivo...</span>
               </span>
-            ) : leituraGps?.status === "erro" || leituraGps?.nivelPrecisao === "indisponivel" ? (
-              <span className="flex items-center gap-1.5 text-amber-400">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>GPS obrigatório não autorizado</span>
-              </span>
-            ) : leituraGps ? (
-              <span className="flex flex-wrap items-center justify-center gap-1.5 text-slate-300">
+            ) : gpsAutorizadoEAtivo && leituraGps ? (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 text-slate-300">
                 <MapPin
                   className={`w-3.5 h-3.5 shrink-0 ${
                     leituraGps.dentroDaSede ? "text-emerald-400" : "text-amber-400"
@@ -358,18 +397,36 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
                     <span>±{leituraGps.precisaoMetros}m</span>
                   </>
                 )}
-              </span>
-            ) : null}
-
-            <button
-              type="button"
-              disabled={buscandoGps}
-              onClick={() => verificarSinalGps()}
-              className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-40 cursor-pointer"
-              title="Atualizar sinal GPS e distância da sede"
-            >
-              <RefreshCw className={`w-3 h-3 ${verificandoSinal ? "animate-spin" : ""}`} />
-            </button>
+                <button
+                  type="button"
+                  disabled={buscandoGps}
+                  onClick={() => solicitarAutorizacaoLocalizacao(true)}
+                  className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white text-[11px] transition-colors disabled:opacity-40 cursor-pointer"
+                  title="Atualizar sinal GPS e distância da sede"
+                >
+                  <RefreshCw className={`w-3 h-3 ${verificandoSinal ? "animate-spin" : ""}`} />
+                  <span>Atualizar GPS</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <span className="flex items-center gap-1.5 text-amber-400">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {bloqueadoNoNavegador ? "Localização bloqueada" : "Localização não ativada"}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  disabled={buscandoGps}
+                  onClick={() => solicitarAutorizacaoLocalizacao(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[11px] font-bold transition-colors disabled:opacity-40 cursor-pointer"
+                >
+                  <MapPin className="w-3 h-3" />
+                  <span>Autorizar Localização do Dispositivo</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

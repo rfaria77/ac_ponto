@@ -6194,6 +6194,7 @@ export default function App() {
                           batidaDoDia={batidaDiaPortal}
                           comprovantesDoDia={comprovantesDiaPortal}
                           sedeConfig={sedeConfig}
+                          onFeedbackGps={showToast}
                           onRegistrarBatidaComGps={handlePortalBaterPonto}
                         />
 
