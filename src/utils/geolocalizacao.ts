@@ -36,6 +36,32 @@ export const SEDE_EMPRESA_PADRAO: SedeEmpresaConfig = {
   raioPermitidoMetros: 200,
 };
 
+export function isDispositivoIOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent.toLowerCase();
+  return (
+    /iphone|ipad|ipod/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
+export function isDentroDeIframe(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function isPWAStandalone(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    window.matchMedia?.("(display-mode: standalone)")?.matches === true ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true
+  );
+}
+
 /**
  * Consulta o estado atual da permissão de GPS no navegador (sem disparar registro de ponto).
  */
@@ -51,7 +77,7 @@ export async function consultarPermissaoGps(): Promise<PermissaoGpsStatus> {
       }
     }
   } catch {
-    // Alguns navegadores móveis não suportam permissions.query('geolocation')
+    // Alguns navegadores móveis (especialmente iOS Safari) não suportam permissions.query('geolocation')
   }
   return "unknown";
 }
@@ -162,6 +188,8 @@ export function formatarDistanciaCurta(distanciaMetros?: number): string {
 
 /**
  * Captura a geolocalização do dispositivo em tempo real no momento exato da chamada.
+ * Faz chamada síncrona inicial para preservar gesto do usuário (iOS Safari / PWA)
+ * e realiza fallback automático caso alta precisão expire em ambientes internos.
  */
 export function capturarGeolocalizacaoTempoReal(
   timeoutMs = 10000,
@@ -209,83 +237,152 @@ export function capturarGeolocalizacaoTempoReal(
       return;
     }
 
+    let finalizado = false;
+
+    const finalizarComSucesso = (position: GeolocationPosition) => {
+      if (finalizado) return;
+      finalizado = true;
+
+      const capturaMomento = new Date();
+      const capturaHora = capturaMomento.toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+
+      const lat = Number(position.coords.latitude.toFixed(6));
+      const lon = Number(position.coords.longitude.toFixed(6));
+      const precisaoMetros = Math.max(1, Math.round(position.coords.accuracy));
+      const classificacao = classificarPrecisaoGps(precisaoMetros);
+      const distanciaMetros = calcularDistanciaMetros(
+        lat,
+        lon,
+        sedeAlvo.lat,
+        sedeAlvo.lon
+      );
+      const dentroDaSede = distanciaMetros <= sedeAlvo.raioPermitidoMetros;
+      const distanciaTxt = formatarDistanciaLegivel(distanciaMetros);
+
+      const endereco = dentroDaSede
+        ? `${sedeAlvo.nome} (${distanciaTxt} · GPS ±${precisaoMetros} m)`
+        : `Lat ${lat.toFixed(5)}, Lon ${lon.toFixed(5)} (${distanciaTxt})`;
+
+      resolve({
+        lat,
+        lon,
+        precisaoMetros,
+        nivelPrecisao: classificacao.nivel,
+        rotuloPrecisao: classificacao.rotulo,
+        descricaoPrecisao: classificacao.descricao,
+        distanciaMetros,
+        dentroDaSede,
+        sedeNome: sedeAlvo.nome,
+        endereco,
+        capturadaEmIso: capturaMomento.toISOString(),
+        capturadaHoraTexto: capturaHora,
+        status: "sucesso",
+        fonte: "gps_tempo_real",
+      });
+    };
+
+    const finalizarComErro = (error: GeolocationPositionError) => {
+      if (finalizado) return;
+      finalizado = true;
+
+      const erroMomento = new Date();
+      const erroHora = erroMomento.toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+
+      let codigoErro: CodigoErroGps = "POSITION_UNAVAILABLE";
+      let erroMensagem = "Não foi possível capturar a localização GPS.";
+      if (error.code === error.PERMISSION_DENIED) {
+        codigoErro = "PERMISSION_DENIED";
+        erroMensagem = isDispositivoIOS()
+          ? "Localização não autorizada no iPhone. Libere em Ajustes do Site (aA) ou em Ajustes > Privacidade > Serviços de Localização > Sites do Safari."
+          : "Autorização de GPS negada. Libere a localização nas configurações do navegador para registrar o ponto.";
+      } else if (error.code === error.POSITION_UNAVAILABLE) {
+        codigoErro = "POSITION_UNAVAILABLE";
+        erroMensagem = "Sinal GPS indisponível no dispositivo neste momento. Ative a localização do aparelho e tente novamente.";
+      } else if (error.code === error.TIMEOUT) {
+        codigoErro = "TIMEOUT";
+        erroMensagem = "Tempo esgotado ao aguardar o sinal de satélite GPS. Tente novamente.";
+      }
+
+      resolve({
+        nivelPrecisao: "indisponivel",
+        rotuloPrecisao:
+          codigoErro === "PERMISSION_DENIED" ? "GPS Não Autorizado" : "GPS Indisponível",
+        descricaoPrecisao: erroMensagem,
+        endereco: "Localização GPS não capturada (sem autorização ou sinal)",
+        capturadaEmIso: erroMomento.toISOString(),
+        capturadaHoraTexto: erroHora,
+        status: "erro",
+        codigoErro,
+        erroMensagem,
+        fonte: "fallback_sem_gps",
+      });
+    };
+
+    // Chamada síncrona imediata para disparar o prompt nativo dentro do gesto de clique (essencial no iOS)
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const capturaMomento = new Date();
-        const capturaHora = capturaMomento.toLocaleTimeString("pt-BR", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        });
-
-        const lat = Number(position.coords.latitude.toFixed(6));
-        const lon = Number(position.coords.longitude.toFixed(6));
-        const precisaoMetros = Math.max(1, Math.round(position.coords.accuracy));
-        const classificacao = classificarPrecisaoGps(precisaoMetros);
-        const distanciaMetros = calcularDistanciaMetros(
-          lat,
-          lon,
-          sedeAlvo.lat,
-          sedeAlvo.lon
-        );
-        const dentroDaSede = distanciaMetros <= sedeAlvo.raioPermitidoMetros;
-        const distanciaTxt = formatarDistanciaLegivel(distanciaMetros);
-
-        const endereco = dentroDaSede
-          ? `${sedeAlvo.nome} (${distanciaTxt} · GPS ±${precisaoMetros} m)`
-          : `Lat ${lat.toFixed(5)}, Lon ${lon.toFixed(5)} (${distanciaTxt})`;
-
-        resolve({
-          lat,
-          lon,
-          precisaoMetros,
-          nivelPrecisao: classificacao.nivel,
-          rotuloPrecisao: classificacao.rotulo,
-          descricaoPrecisao: classificacao.descricao,
-          distanciaMetros,
-          dentroDaSede,
-          sedeNome: sedeAlvo.nome,
-          endereco,
-          capturadaEmIso: capturaMomento.toISOString(),
-          capturadaHoraTexto: capturaHora,
-          status: "sucesso",
-          fonte: "gps_tempo_real",
-        });
-      },
+      finalizarComSucesso,
       (error) => {
-        const erroMomento = new Date();
-        const erroHora = erroMomento.toLocaleTimeString("pt-BR", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        });
-
-        let codigoErro: CodigoErroGps = "POSITION_UNAVAILABLE";
-        let erroMensagem = "Não foi possível capturar a localização GPS.";
         if (error.code === error.PERMISSION_DENIED) {
-          codigoErro = "PERMISSION_DENIED";
-          erroMensagem = "Autorização de GPS negada. Libere a localização nas configurações do navegador para registrar o ponto.";
-        } else if (error.code === error.POSITION_UNAVAILABLE) {
-          codigoErro = "POSITION_UNAVAILABLE";
-          erroMensagem = "Sinal GPS indisponível no dispositivo neste momento. Ative a localização do aparelho e tente novamente.";
-        } else if (error.code === error.TIMEOUT) {
-          codigoErro = "TIMEOUT";
-          erroMensagem = "Tempo esgotado ao aguardar o sinal de satélite GPS. Tente novamente.";
+          finalizarComErro(error);
+          return;
         }
+        // Fallback para iPhone / ambientes internos quando alta precisão dá timeout ou position unavailable
+        navigator.geolocation.getCurrentPosition(
+          finalizarComSucesso,
+          (fallbackError) => {
+            if (fallbackError.code === fallbackError.PERMISSION_DENIED) {
+              finalizarComErro(fallbackError);
+              return;
+            }
+            // Última tentativa com watchPosition curto (aquece o chip GPS no iOS)
+            let watchId: number | null = null;
+            const timer = setTimeout(() => {
+              if (watchId !== null) {
+                navigator.geolocation.clearWatch(watchId);
+              }
+              finalizarComErro(fallbackError);
+            }, 4000);
 
-        resolve({
-          nivelPrecisao: "indisponivel",
-          rotuloPrecisao:
-            codigoErro === "PERMISSION_DENIED" ? "GPS Não Autorizado" : "GPS Indisponível",
-          descricaoPrecisao: erroMensagem,
-          endereco: "Localização GPS não capturada (sem autorização ou sinal)",
-          capturadaEmIso: erroMomento.toISOString(),
-          capturadaHoraTexto: erroHora,
-          status: "erro",
-          codigoErro,
-          erroMensagem,
-          fonte: "fallback_sem_gps",
-        });
+            try {
+              watchId = navigator.geolocation.watchPosition(
+                (pos) => {
+                  clearTimeout(timer);
+                  if (watchId !== null) {
+                    navigator.geolocation.clearWatch(watchId);
+                  }
+                  finalizarComSucesso(pos);
+                },
+                (watchErr) => {
+                  clearTimeout(timer);
+                  if (watchId !== null) {
+                    navigator.geolocation.clearWatch(watchId);
+                  }
+                  finalizarComErro(watchErr);
+                },
+                {
+                  enableHighAccuracy: false,
+                  maximumAge: 30000,
+                }
+              );
+            } catch {
+              clearTimeout(timer);
+              finalizarComErro(fallbackError);
+            }
+          },
+          {
+            enableHighAccuracy: false,
+            timeout: 8000,
+            maximumAge: 30000,
+          }
+        );
       },
       {
         enableHighAccuracy: true,

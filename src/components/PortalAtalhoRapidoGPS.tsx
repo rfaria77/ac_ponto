@@ -9,6 +9,8 @@ import {
   Navigation,
   Check,
   ShieldAlert,
+  Smartphone,
+  ExternalLink,
 } from "lucide-react";
 import { BatidaDia } from "../lib/calculosPonto";
 import { ComprovantePonto } from "../utils/comprovantePonto";
@@ -20,6 +22,9 @@ import {
   capturarGeolocalizacaoTempoReal,
   consultarPermissaoGps,
   formatarDistanciaLegivel,
+  isDispositivoIOS,
+  isDentroDeIframe,
+  isPWAStandalone,
 } from "../utils/geolocalizacao";
 
 export type CampoPortalBatida = "entrada1" | "saida1" | "entrada2" | "saida2";
@@ -109,22 +114,29 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
   onRegistrarBatidaComGps,
 }) => {
   const sedeAtiva = sedeConfig || SEDE_EMPRESA_PADRAO;
+  const ehIOS = isDispositivoIOS();
+  const dentroDeIframe = isDentroDeIframe();
+  const emPWA = isPWAStandalone();
+
   const [permissaoGps, setPermissaoGps] = useState<PermissaoGpsStatus>("unknown");
   const [leituraGps, setLeituraGps] = useState<LeituraGeolocalizacao | null>(null);
   const [verificandoSinal, setVerificandoSinal] = useState<boolean>(false);
   const [campoCapturando, setCampoCapturando] = useState<CampoPortalBatida | null>(null);
+  const [mostrarGuiaIOS, setMostrarGuiaIOS] = useState<boolean>(false);
 
-  // Importante: inicia capturarGeolocalizacaoTempoReal SINCRONAMENTE no clique (sem await antes)
-  // para preservar o gesto do usuário exigido por iOS/Android/Safari ao abrir o pedido de permissão.
+  // Chamada síncrona direta no clique para forçar o prompt nativo do iPhone (Safari/PWA)
   const solicitarAutorizacaoLocalizacao = useCallback(
     async (mostrarFeedback = false) => {
+      // Inicia a captura GPS SINCRONAMENTE antes de qualquer setState ou await
+      const leituraPromise = capturarGeolocalizacaoTempoReal(12000, sedeAtiva);
       setVerificandoSinal(true);
       try {
-        const leitura = await capturarGeolocalizacaoTempoReal(10000, sedeAtiva);
+        const leitura = await leituraPromise;
         setLeituraGps(leitura);
 
         if (leitura.status === "sucesso") {
           setPermissaoGps("granted");
+          setMostrarGuiaIOS(false);
           if (mostrarFeedback && onFeedbackGps) {
             onFeedbackGps(
               "sucesso",
@@ -136,11 +148,16 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
           }
         } else if (leitura.codigoErro === "PERMISSION_DENIED") {
           setPermissaoGps("denied");
+          if (ehIOS) {
+            setMostrarGuiaIOS(true);
+          }
           if (mostrarFeedback && onFeedbackGps) {
             onFeedbackGps(
               "erro",
-              "Autorização de Localização Negada",
-              "Ative a localização nas configurações do navegador/aparelho e toque para tentar novamente."
+              ehIOS ? "Localização Bloqueada no iPhone" : "Autorização de Localização Negada",
+              ehIOS
+                ? "No Safari/iPhone toque em 'aA' > Ajustes do Site > Localização > Permitir, ou libere em Ajustes > Privacidade > Serviços de Localização."
+                : "Ative a localização nas configurações do navegador/aparelho e toque para tentar novamente."
             );
           }
         } else if (leitura.codigoErro === "UNSUPPORTED") {
@@ -155,6 +172,9 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
         } else {
           const permAtual = await consultarPermissaoGps();
           setPermissaoGps(permAtual);
+          if (ehIOS) {
+            setMostrarGuiaIOS(true);
+          }
           if (mostrarFeedback && onFeedbackGps) {
             onFeedbackGps(
               "aviso",
@@ -168,7 +188,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
         setVerificandoSinal(false);
       }
     },
-    [sedeAtiva, onFeedbackGps]
+    [sedeAtiva, onFeedbackGps, ehIOS]
   );
 
   useEffect(() => {
@@ -181,9 +201,10 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
       if (!ativo) return;
       setPermissaoGps(status);
 
-      // Se já autorizado (ou desconhecido em navegadores sem Permissions API), tenta capturar sem bloquear.
-      // Se estiver em "prompt", aguarda o clique explícito no botão de autorização para abrir o prompt nativo.
-      if (status === "granted" || status === "unknown") {
+      // No iPhone (iOS), NUNCA dispara getCurrentPosition automaticamente sem gesto de toque
+      // a menos que a permissão já esteja explicitamente em "granted".
+      const deveAutoCapturar = status === "granted" || (!ehIOS && status === "unknown");
+      if (deveAutoCapturar) {
         setVerificandoSinal(true);
         const leitura = await capturarGeolocalizacaoTempoReal(
           status === "granted" ? 9000 : 4000,
@@ -227,7 +248,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
         permObj.removeEventListener?.("change", handleChange);
       }
     };
-  }, [colaboradorId, sedeAtiva.lat, sedeAtiva.lon, sedeAtiva.raioPermitidoMetros]);
+  }, [colaboradorId, sedeAtiva.lat, sedeAtiva.lon, sedeAtiva.raioPermitidoMetros, ehIOS]);
 
   // Identifica automaticamente qual é a próxima batida pendente
   const proximaEtapa: EtapaBatidaConfig | null =
@@ -239,16 +260,19 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
 
   const executarBatida = async (campo: CampoPortalBatida) => {
     if (campoCapturando) return;
+    // Chamada síncrona imediata antes de setState para garantir prompt no iOS
+    const promiseGps = capturarGeolocalizacaoTempoReal(12000, sedeAtiva);
     setCampoCapturando(campo);
     try {
-      // Solicita/captura GPS em tempo real no momento exato do clique (síncrono no clique)
-      const gpsNoMomentoDoClique = await capturarGeolocalizacaoTempoReal(10000, sedeAtiva);
+      const gpsNoMomentoDoClique = await promiseGps;
       setLeituraGps(gpsNoMomentoDoClique);
 
       if (gpsNoMomentoDoClique.status === "sucesso") {
         setPermissaoGps("granted");
+        setMostrarGuiaIOS(false);
       } else if (gpsNoMomentoDoClique.codigoErro === "PERMISSION_DENIED") {
         setPermissaoGps("denied");
+        if (ehIOS) setMostrarGuiaIOS(true);
       } else if (gpsNoMomentoDoClique.codigoErro === "UNSUPPORTED") {
         setPermissaoGps("unsupported");
       }
@@ -280,53 +304,136 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
     )[0];
   };
 
+  const urlAtual = typeof window !== "undefined" ? window.location.href : "";
+
   return (
     <div className="space-y-5">
-      {/* Aviso + Botão explícito de Autorização da Localização do Dispositivo */}
+      {/* Aviso + Botão de Autorização Forçada da Localização (com suporte dedicado para iPhone/iOS) */}
       {precisaAutorizarGps && !buscandoGps && (
         <div
-          className={`rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+          className={`rounded-2xl p-4 border space-y-3 text-xs ${
             bloqueadoNoNavegador
               ? "bg-rose-950/40 border-rose-500/40 text-rose-200"
               : "bg-amber-950/40 border-amber-500/40 text-amber-200"
           }`}
         >
-          <div className="flex items-start gap-2.5">
-            <ShieldAlert
-              className={`w-4 h-4 shrink-0 mt-0.5 ${
-                bloqueadoNoNavegador ? "text-rose-400" : "text-amber-400"
-              }`}
-            />
-            <div className="space-y-0.5">
-              <div className="font-bold text-white">
-                {bloqueadoNoNavegador
-                  ? "Localização bloqueada no dispositivo/navegador"
-                  : "Ative a localização do dispositivo para bater o ponto"}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              {ehIOS ? (
+                <Smartphone
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    bloqueadoNoNavegador ? "text-rose-400" : "text-amber-400"
+                  }`}
+                />
+              ) : (
+                <ShieldAlert
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    bloqueadoNoNavegador ? "text-rose-400" : "text-amber-400"
+                  }`}
+                />
+              )}
+              <div className="space-y-0.5">
+                <div className="font-bold text-white">
+                  {bloqueadoNoNavegador
+                    ? ehIOS
+                      ? "Localização bloqueada no iPhone (iOS)"
+                      : "Localização bloqueada no dispositivo/navegador"
+                    : ehIOS
+                    ? "Autorização de Localização no iPhone (iOS)"
+                    : "Ative a localização do dispositivo para bater o ponto"}
+                </div>
+                <p className="text-[11px] opacity-90 leading-relaxed">
+                  {bloqueadoNoNavegador
+                    ? ehIOS
+                      ? "A Apple impede reabrir o aviso automático depois que a permissão foi negada. Libere nos ajustes do Safari/iPhone abaixo e clique em Forçar Autorização."
+                      : "Libere a permissão de Localização nas configurações do aparelho ou no ícone de cadeado da barra de endereço e clique ao lado para testar novamente."
+                    : ehIOS
+                    ? "Toque em 'Forçar Autorização (iPhone)' para abrir imediatamente o pedido de localização do Safari/iOS."
+                    : leituraGps?.erroMensagem ||
+                      "Toque no botão ao lado para solicitar ao dispositivo a autorização de localização (GPS)."}
+                </p>
               </div>
-              <p className="text-[11px] opacity-90 leading-relaxed">
-                {bloqueadoNoNavegador
-                  ? "Libere a permissão de Localização nas configurações do aparelho ou no ícone de cadeado da barra de endereço e clique ao lado para testar novamente."
-                  : leituraGps?.erroMensagem ||
-                    "Toque no botão ao lado para solicitar ao dispositivo a autorização de localização (GPS)."}
-              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => solicitarAutorizacaoLocalizacao(true)}
+                disabled={buscandoGps}
+                className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  bloqueadoNoNavegador
+                    ? "bg-rose-600 hover:bg-rose-500 text-white"
+                    : "bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/20"
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>
+                  {ehIOS
+                    ? bloqueadoNoNavegador
+                      ? "Forçar GPS Novamente"
+                      : "Forçar Autorização (iPhone)"
+                    : bloqueadoNoNavegador
+                    ? "Tentar Novamente"
+                    : "Ativar Localização (GPS)"}
+                </span>
+              </button>
+
+              {ehIOS && (
+                <button
+                  type="button"
+                  onClick={() => setMostrarGuiaIOS((prev) => !prev)}
+                  className="px-3 py-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold text-[11px] cursor-pointer"
+                >
+                  {mostrarGuiaIOS ? "Ocultar Passos iOS" : "Como Liberar no iPhone"}
+                </button>
+              )}
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => solicitarAutorizacaoLocalizacao(true)}
-            disabled={buscandoGps}
-            className={`px-4 py-2.5 rounded-xl font-bold text-xs shrink-0 flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-              bloqueadoNoNavegador
-                ? "bg-rose-600 hover:bg-rose-500 text-white"
-                : "bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/20"
-            }`}
-          >
-            <MapPin className="w-3.5 h-3.5" />
-            <span>
-              {bloqueadoNoNavegador ? "Tentar Novamente" : "Ativar Localização (GPS)"}
-            </span>
-          </button>
+          {/* Alerta especial se estiver no iPhone dentro de um iframe (bloqueio do WebKit) */}
+          {ehIOS && dentroDeIframe && urlAtual && (
+            <div className="bg-slate-950/70 border border-sky-500/30 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[11px] text-sky-200">
+              <span>
+                O iPhone costuma bloquear o pedido de GPS quando o sistema está aberto dentro de uma janela incorporada. Abra direto no Safari para liberar a autorização:
+              </span>
+              <a
+                href={urlAtual}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold inline-flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Abrir Direto no Safari</span>
+              </a>
+            </div>
+          )}
+
+          {/* Guia passo a passo para desbloquear localização no iPhone / Safari / Tela de Início */}
+          {(mostrarGuiaIOS || (ehIOS && bloqueadoNoNavegador)) && (
+            <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 space-y-2 text-[11px] text-slate-200">
+              <div className="font-bold text-white flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-sky-400" />
+                <span>Passo a passo para forçar a liberação no iPhone:</span>
+              </div>
+              <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed">
+                {!emPWA ? (
+                  <li>
+                    Na barra de endereço do <strong>Safari</strong>, toque em <strong className="text-white">aA</strong> (ou no ícone de ajustes ao lado do link) → <strong className="text-white">Ajustes do Site</strong> → <strong className="text-white">Localização</strong> → selecione <strong className="text-emerald-400">Permitir</strong> (ou <em>Perguntar</em>).
+                  </li>
+                ) : (
+                  <li>
+                    Se estiver pelo ícone na Tela de Início e não pedir permissão, abra o sistema pelo navegador <strong>Safari</strong> ou verifique os Ajustes do iPhone abaixo.
+                  </li>
+                )}
+                <li>
+                  No iPhone, acesse <strong className="text-white">Ajustes</strong> → <strong className="text-white">Privacidade e Segurança</strong> → <strong className="text-white">Serviços de Localização</strong> (deve estar <strong className="text-emerald-400">Ativado</strong>) → <strong className="text-white">Sites do Safari</strong> → marque <strong className="text-emerald-400">Durante o Uso do App</strong> ou <em>Perguntar</em>.
+                </li>
+                <li>
+                  Volte aqui e toque em <strong className="text-amber-300">Forçar GPS Novamente</strong>.
+                </li>
+              </ol>
+            </div>
+          )}
         </div>
       )}
 
@@ -423,7 +530,9 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[11px] font-bold transition-colors disabled:opacity-40 cursor-pointer"
                 >
                   <MapPin className="w-3 h-3" />
-                  <span>Autorizar Localização do Dispositivo</span>
+                  <span>
+                    {ehIOS ? "Forçar Localização no iPhone" : "Autorizar Localização do Dispositivo"}
+                  </span>
                 </button>
               </div>
             )}
