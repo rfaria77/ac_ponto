@@ -258,10 +258,13 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
     Boolean(batidaDoDia?.[etapa.campo])
   ).length;
 
+  const gpsAutorizadoEAtivo =
+    leituraGps?.status === "sucesso" && leituraGps.lat !== undefined && leituraGps.lon !== undefined;
+
   const executarBatida = async (campo: CampoPortalBatida) => {
     if (campoCapturando) return;
-    // Chamada síncrona imediata antes de setState para garantir prompt no iOS
-    const promiseGps = capturarGeolocalizacaoTempoReal(12000, sedeAtiva);
+    // Chamada síncrona imediata antes de setState para garantir prompt no iOS sem travar caso sem sinal
+    const promiseGps = capturarGeolocalizacaoTempoReal(gpsAutorizadoEAtivo ? 8000 : 5000, sedeAtiva);
     setCampoCapturando(campo);
     try {
       const gpsNoMomentoDoClique = await promiseGps;
@@ -284,8 +287,6 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
   };
 
   const buscandoGps = verificandoSinal || campoCapturando !== null;
-  const gpsAutorizadoEAtivo =
-    leituraGps?.status === "sucesso" && leituraGps.lat !== undefined && leituraGps.lon !== undefined;
   const bloqueadoNoNavegador =
     permissaoGps === "denied" || leituraGps?.codigoErro === "PERMISSION_DENIED";
   const precisaAutorizarGps =
@@ -310,47 +311,26 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
     <div className="space-y-5">
       {/* Aviso + Botão de Autorização Forçada da Localização (com suporte dedicado para iPhone/iOS) */}
       {precisaAutorizarGps && !buscandoGps && (
-        <div
-          className={`rounded-2xl p-4 border space-y-3 text-xs ${
-            bloqueadoNoNavegador
-              ? "bg-rose-950/40 border-rose-500/40 text-rose-200"
-              : "bg-amber-950/40 border-amber-500/40 text-amber-200"
-          }`}
-        >
+        <div className="rounded-2xl p-4 border space-y-3 text-xs bg-slate-900/70 border-slate-700/80 text-slate-300">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5">
               {ehIOS ? (
-                <Smartphone
-                  className={`w-4 h-4 shrink-0 mt-0.5 ${
-                    bloqueadoNoNavegador ? "text-rose-400" : "text-amber-400"
-                  }`}
-                />
+                <Smartphone className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
               ) : (
-                <ShieldAlert
-                  className={`w-4 h-4 shrink-0 mt-0.5 ${
-                    bloqueadoNoNavegador ? "text-rose-400" : "text-amber-400"
-                  }`}
-                />
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
               )}
               <div className="space-y-0.5">
                 <div className="font-bold text-white">
-                  {bloqueadoNoNavegador
-                    ? ehIOS
-                      ? "Localização bloqueada no iPhone (iOS)"
-                      : "Localização bloqueada no dispositivo/navegador"
-                    : ehIOS
-                    ? "Autorização de Localização no iPhone (iOS)"
-                    : "Ative a localização do dispositivo para bater o ponto"}
+                  Localização não disponível
                 </div>
                 <p className="text-[11px] opacity-90 leading-relaxed">
                   {bloqueadoNoNavegador
                     ? ehIOS
-                      ? "A Apple impede reabrir o aviso automático depois que a permissão foi negada. Libere nos ajustes do Safari/iPhone abaixo e clique em Forçar Autorização."
-                      : "Libere a permissão de Localização nas configurações do aparelho ou no ícone de cadeado da barra de endereço e clique ao lado para testar novamente."
+                      ? "O registro de ponto está liberado normalmente sem localização. Caso deseje capturar a distância da sede no iPhone, libere nos ajustes abaixo e clique em Forçar GPS Novamente."
+                      : "O registro de ponto está liberado normalmente sem localização. Caso deseje capturar a distância da sede, libere a permissão no navegador e tente novamente."
                     : ehIOS
-                    ? "Toque em 'Forçar Autorização (iPhone)' para abrir imediatamente o pedido de localização do Safari/iOS."
-                    : leituraGps?.erroMensagem ||
-                      "Toque no botão ao lado para solicitar ao dispositivo a autorização de localização (GPS)."}
+                    ? "O registro de ponto está liberado normalmente sem localização. Se quiser ativar o GPS no iPhone, toque em 'Forçar Autorização (iPhone)'."
+                    : "O registro de ponto está liberado normalmente sem localização. Caso queira medir a distância da sede, toque ao lado para ativar o GPS."}
                 </p>
               </div>
             </div>
@@ -360,11 +340,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
                 type="button"
                 onClick={() => solicitarAutorizacaoLocalizacao(true)}
                 disabled={buscandoGps}
-                className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                  bloqueadoNoNavegador
-                    ? "bg-rose-600 hover:bg-rose-500 text-white"
-                    : "bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/20"
-                }`}
+                className="px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/20"
               >
                 <MapPin className="w-3.5 h-3.5" />
                 <span>
@@ -457,16 +433,12 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
               {campoCapturando === proximaEtapa.campo ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>Solicitando GPS e Registrando...</span>
+                  <span>Registrando ponto...</span>
                 </>
               ) : (
                 <>
                   <Navigation className="w-5 h-5" />
-                  <span>
-                    {gpsAutorizadoEAtivo
-                      ? `Registrar ${proximaEtapa.titulo}`
-                      : `Autorizar GPS e Registrar ${proximaEtapa.titulo}`}
-                  </span>
+                  <span>{`Registrar ${proximaEtapa.titulo}`}</span>
                 </>
               )}
             </button>
@@ -519,9 +491,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <span className="flex items-center gap-1.5 text-amber-400">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {bloqueadoNoNavegador ? "Localização bloqueada" : "Localização não ativada"}
-                  </span>
+                  <span>Localização não disponível</span>
                 </span>
                 <button
                   type="button"
@@ -531,7 +501,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
                 >
                   <MapPin className="w-3 h-3" />
                   <span>
-                    {ehIOS ? "Forçar Localização no iPhone" : "Autorizar Localização do Dispositivo"}
+                    {ehIOS ? "Forçar Localização no iPhone" : "Ativar Localização (GPS)"}
                   </span>
                 </button>
               </div>
@@ -625,9 +595,13 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
                             </span>
                           </div>
                         ) : (
-                          <span className="text-emerald-400 block truncate">
-                            Gravado {precisaoEtapa !== undefined ? `(±${precisaoEtapa}m)` : ""}
-                          </span>
+                          <div
+                            className="flex items-center gap-1 text-slate-400 truncate"
+                            title="Localização não disponível"
+                          >
+                            <MapPin className="w-3 h-3 shrink-0 opacity-60" />
+                            <span className="truncate">Localização não disponível</span>
+                          </div>
                         )}
                         {distanciaEtapa !== undefined && precisaoEtapa !== undefined && (
                           <div className="text-[9px] text-slate-500 truncate">
@@ -636,7 +610,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
                         )}
                       </>
                     ) : ehProxima ? (
-                      <span className="text-sky-300 font-medium">Clique para bater (GPS)</span>
+                      <span className="text-sky-300 font-medium">Clique para bater</span>
                     ) : (
                       <span>Aguardando</span>
                     )}

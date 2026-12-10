@@ -70,6 +70,7 @@ import {
   ScanFace,
   Wallet,
   MapPin,
+  Palmtree,
 } from "lucide-react";
 import {
   ComprovantePonto,
@@ -91,6 +92,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PWAInstallModal } from "./components/PWAInstallModal";
 import { PainelNotificacoesTurno } from "./components/PainelNotificacoesTurno";
 import { PainelFolhaVisual } from "./components/PainelFolhaVisual";
+import { ModalProgramarFerias } from "./components/ModalProgramarFerias";
 import {
   RelatorioFechamentoMensal,
   BancoFechamentoRegistro,
@@ -145,6 +147,8 @@ import {
   mapearCampoParaTipoBatida,
   normalizarHoraEntrada,
   normalizarDataParaDDMMYYYY,
+  parseDataParaUtcMs,
+  obterIntervaloFeriasMs,
   minutosParaTextoExtenso,
   minutosParaHora,
   minutosParaDecimal,
@@ -485,9 +489,10 @@ export interface SolicitacaoAjuste {
   colaboradorId: string;
   colaboradorNome: string;
   colaboradorCargo: string;
-  tipo: "Atestado Médico" | "Atestado Parcial" | "Esquecimento de Ponto" | "Serviço Externo / Outros";
+  tipo: "Atestado Médico" | "Atestado Parcial" | "Esquecimento de Ponto" | "Serviço Externo / Outros" | "Férias";
   tipoAtestado?: "integral" | "parcial";
   dataOcorrencia: string;
+  dataFim?: string;
   horarioSugerido?: string;
   campoBatida?: "entrada1" | "saida1" | "entrada2" | "saida2";
   descricaoJustificativa: string;
@@ -608,6 +613,8 @@ export default function App() {
   const [modalNovaSolicitacaoAberta, setModalNovaSolicitacaoAberta] = useState<boolean>(false);
   const [modalVerFotoAtestado, setModalVerFotoAtestado] = useState<string | null>(null);
   const [filtroStatusSolicitacao, setFiltroStatusSolicitacao] = useState<"todos" | "Pendente" | "Aprovado" | "Recusado">("todos");
+  const [modalFeriasAberta, setModalFeriasAberta] = useState<boolean>(false);
+  const [feriasColabInicialId, setFeriasColabInicialId] = useState<string>("");
 
   // Formulário de Nova Solicitação / Atestado
   const [formSolicTipo, setFormSolicTipo] = useState<"Atestado Médico" | "Esquecimento de Ponto" | "Serviço Externo / Outros">("Atestado Médico");
@@ -1091,7 +1098,9 @@ export default function App() {
         prevObsLower !== "folga" &&
         prevObsLower !== "dsr" &&
         !prevObsLower.includes("atestado") &&
-        !prevObsLower.includes("médico");
+        !prevObsLower.includes("médico") &&
+        !prevObsLower.includes("férias") &&
+        !prevObsLower.includes("ferias");
 
       return {
         ...diaSinc,
@@ -1126,6 +1135,7 @@ export default function App() {
     if (
       JSON.stringify(novoFechamento.dias) !== JSON.stringify(fechamentoAtual.dias) ||
       novoFechamento.diasAtestado !== fechamentoAtual.diasAtestado ||
+      novoFechamento.diasFerias !== fechamentoAtual.diasFerias ||
       novoFechamento.saldoAnteriorBancoMinutos !== fechamentoAtual.saldoAnteriorBancoMinutos ||
       novoFechamento.saldoAcumuladoFinalMinutos !== fechamentoAtual.saldoAcumuladoFinalMinutos ||
       novoFechamento.totalHorasTrabalhadasMinutos !== fechamentoAtual.totalHorasTrabalhadasMinutos
@@ -2410,6 +2420,7 @@ export default function App() {
             !d.ehFeriado &&
             !obsLower.includes("feriado") &&
             !obsLower.includes("férias") &&
+            !obsLower.includes("ferias") &&
             !obsLower.includes("atestado") &&
             !obsLower.includes("folga") &&
             !obsLower.includes("dsr");
@@ -2534,18 +2545,11 @@ export default function App() {
       return;
     }
 
-    const leituraGps = geoPreCapturada || (await capturarGeolocalizacaoTempoReal(10000, sedeConfig));
-
-    // Obrigatoriedade da autorização e captura real do GPS antes de registrar qualquer batida
-    if (leituraGps.status !== "sucesso" || leituraGps.lat === undefined || leituraGps.lon === undefined) {
-      showToast(
-        "erro",
-        "Autorização de GPS Obrigatória",
-        leituraGps.erroMensagem ||
-          "Autorize o GPS do dispositivo para registrar o ponto e calcular a distância até a sede."
-      );
-      return;
-    }
+    const leituraGps = geoPreCapturada || (await capturarGeolocalizacaoTempoReal(6000, sedeConfig));
+    const temLocalizacao =
+      leituraGps.status === "sucesso" &&
+      leituraGps.lat !== undefined &&
+      leituraGps.lon !== undefined;
 
     const agora = new Date();
     const horaStr = `${String(agora.getHours()).padStart(2, "0")}:${String(agora.getMinutes()).padStart(2, "0")}`;
@@ -2621,10 +2625,10 @@ export default function App() {
     setPortalSucessoModal({
       tipo: tipoLegivel,
       hora: horaStr,
-      rotuloPrecisao: leituraGps.rotuloPrecisao,
-      precisaoMetros: leituraGps.precisaoMetros,
-      distanciaMetros: leituraGps.distanciaMetros,
-      dentroDaSede: leituraGps.dentroDaSede,
+      rotuloPrecisao: temLocalizacao ? leituraGps.rotuloPrecisao : "Localização não disponível",
+      precisaoMetros: temLocalizacao ? leituraGps.precisaoMetros : undefined,
+      distanciaMetros: temLocalizacao ? leituraGps.distanciaMetros : undefined,
+      dentroDaSede: temLocalizacao ? leituraGps.dentroDaSede : undefined,
     });
 
     const dataFormatada = `${String(dias[diaIndex].dia).padStart(2, "0")}/${mesAno}`;
@@ -2650,15 +2654,15 @@ export default function App() {
         local: DADOS_EMPRESA_PADRAO.localidade,
       },
       geolocalizacao: {
-        endereco: leituraGps.endereco,
-        lat: leituraGps.lat,
-        lon: leituraGps.lon,
-        distanciaMetros: leituraGps.distanciaMetros,
-        dentroDaSede: leituraGps.dentroDaSede,
-        sedeNome: leituraGps.sedeNome || sedeConfig.nome,
-        precisaoMetros: leituraGps.precisaoMetros,
-        nivelPrecisao: leituraGps.nivelPrecisao,
-        capturadaEmTempoReal: leituraGps.fonte === "gps_tempo_real",
+        endereco: temLocalizacao ? leituraGps.endereco : "Localização não disponível",
+        lat: temLocalizacao ? leituraGps.lat : undefined,
+        lon: temLocalizacao ? leituraGps.lon : undefined,
+        distanciaMetros: temLocalizacao ? leituraGps.distanciaMetros : undefined,
+        dentroDaSede: temLocalizacao ? leituraGps.dentroDaSede : undefined,
+        sedeNome: temLocalizacao ? leituraGps.sedeNome || sedeConfig.nome : undefined,
+        precisaoMetros: temLocalizacao ? leituraGps.precisaoMetros : undefined,
+        nivelPrecisao: temLocalizacao ? leituraGps.nivelPrecisao : "indisponivel",
+        capturadaEmTempoReal: temLocalizacao && leituraGps.fonte === "gps_tempo_real",
       },
     };
 
@@ -2677,11 +2681,11 @@ export default function App() {
       body: JSON.stringify(novoComprovante),
     }).catch(() => {});
 
-    const distanciaTexto = formatarDistanciaLegivel(leituraGps.distanciaMetros);
-    const localTexto = leituraGps.dentroDaSede ? "Na sede" : "Local externo";
-    const detalheGps = `${distanciaTexto} (${localTexto})${
-      leituraGps.precisaoMetros !== undefined ? ` · GPS ±${leituraGps.precisaoMetros} m` : ""
-    }.`;
+    const detalheGps = temLocalizacao
+      ? `${formatarDistanciaLegivel(leituraGps.distanciaMetros)} (${
+          leituraGps.dentroDaSede ? "Na sede" : "Local externo"
+        })${leituraGps.precisaoMetros !== undefined ? ` · GPS ±${leituraGps.precisaoMetros} m` : ""}.`
+      : "Localização não disponível.";
 
     showToast("sucesso", "Ponto Registrado!", `${tipoLegivel} às ${horaStr} · ${detalheGps}`);
   };
@@ -3238,10 +3242,85 @@ export default function App() {
     showToast("sucesso", "Exemplo Carregado", "Folha de ponto de exemplo carregada e apurada conforme as regras.");
   };
 
+  const handleAbrirModalFerias = (colabIdPreferencial?: string) => {
+    setFeriasColabInicialId(
+      colabIdPreferencial ||
+        colaboradorSelecionadoId ||
+        fechamentoAtual?.colaboradorId ||
+        colaboradores[0]?.id ||
+        ""
+    );
+    setModalFeriasAberta(true);
+  };
+
+  const handleSalvarFerias = async (dados: {
+    colaboradorId: string;
+    dataInicioBR: string;
+    dataFimBR: string;
+    diasTotal: number;
+    observacao: string;
+  }) => {
+    const colab = colaboradores.find((c) => c.id === dados.colaboradorId);
+    if (!colab) return;
+
+    const novaFerias: SolicitacaoAjuste = {
+      id: `FERIAS_${colab.id}_${Date.now()}`,
+      colaboradorId: colab.id,
+      colaboradorNome: colab.nome,
+      colaboradorCargo: colab.cargo || "Colaborador",
+      tipo: "Férias",
+      dataOcorrencia: dados.dataInicioBR,
+      dataFim: dados.dataFimBR,
+      diasAfastamento: dados.diasTotal,
+      descricaoJustificativa: dados.observacao
+        ? `Férias — ${dados.observacao}`
+        : "Férias Programadas",
+      status: "Aprovado",
+      dataSolicitacao: new Date().toLocaleString("pt-BR"),
+      dataAprovacao: new Date().toLocaleString("pt-BR"),
+      aprovadoPor: "Administrador DP",
+    };
+
+    const atualizadas = [novaFerias, ...solicitacoes];
+    setSolicitacoes(atualizadas);
+    localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
+
+    setDoc(doc(db, "solicitacoes_ajustes", novaFerias.id), cleanForFirestore(novaFerias)).catch((err) => {
+      console.warn("Erro ao salvar férias no Firestore:", err);
+    });
+    fetch("/api/solicitacoes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(novaFerias),
+    }).catch(() => {});
+
+    showToast(
+      "sucesso",
+      "Férias Programadas!",
+      `${colab.nome}: ${dados.dataInicioBR} até ${dados.dataFimBR} (${dados.diasTotal} ${
+        dados.diasTotal === 1 ? "dia" : "dias"
+      }) — não computará na folha de ponto.`
+    );
+  };
+
+  const handleExcluirFerias = async (id: string) => {
+    const atualizadas = solicitacoes.filter((s) => s.id !== id);
+    setSolicitacoes(atualizadas);
+    localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
+    deleteDoc(doc(db, "solicitacoes_ajustes", id)).catch(() => {});
+    fetch(`/api/solicitacoes/${id}`, { method: "DELETE" }).catch(() => {});
+    showToast("aviso", "Período de Férias Removido", "Os dias voltaram a ser computados normalmente na folha.");
+  };
+
   const solicitacaoAtestadoCobreDia = (s: SolicitacaoAjuste, colabId: string, dataStr: string): boolean => {
     if (s.colaboradorId !== colabId) return false;
     const statusStr = String(s.status || "");
     if (statusStr !== "Aprovado" && statusStr !== "Abonado") return false;
+    const intervaloFerias = obterIntervaloFeriasMs(s);
+    if (intervaloFerias) {
+      const alvoMs = parseDataParaUtcMs(dataStr);
+      return alvoMs !== null && alvoMs >= intervaloFerias.inicioMs && alvoMs <= intervaloFerias.fimMs;
+    }
     if (!s.tipo?.toLowerCase().includes("atestado")) return false;
     const dataNorm = normalizarDataParaDDMMYYYY(s.dataOcorrencia || "");
     if (dataNorm === dataStr) return true;
@@ -3256,7 +3335,7 @@ export default function App() {
     return diaAlvo >= diaIni && diaAlvo < diaIni + qtdDias;
   };
 
-  const handleAplicarAtestadoEspelho = async (index: number, modo: "dia" | "parcial" | "limpar") => {
+  const handleAplicarAtestadoEspelho = async (index: number, modo: "dia" | "parcial" | "ferias" | "limpar") => {
     if (!fechamentoAtual) return;
     const diaAlvo = fechamentoAtual.dias[index];
     if (!diaAlvo) return;
@@ -3266,6 +3345,17 @@ export default function App() {
       novosDias[index] = {
         ...diaAlvo,
         observacao: "Atestado Médico (Dia Integral Abonado)",
+        entrada1: "",
+        saida1: "",
+        entrada2: "",
+        saida2: "",
+        entrada3: "",
+        saida3: "",
+      };
+    } else if (modo === "ferias") {
+      novosDias[index] = {
+        ...diaAlvo,
+        observacao: "Férias Programadas",
         entrada1: "",
         saida1: "",
         entrada2: "",
@@ -3302,16 +3392,19 @@ export default function App() {
     if (!colab) return;
     const dataStr = diaAlvo.dataStr;
 
-    const atestadosDoDia = solicitacoes.filter((s) => {
+    const ocorrenciasDoDia = solicitacoes.filter((s) => {
       if (s.colaboradorId !== colab.id) return false;
-      if (!s.tipo?.toLowerCase().includes("atestado")) return false;
+      const tipoLower = String(s.tipo || "").toLowerCase();
+      if (!tipoLower.includes("atestado") && !tipoLower.includes("férias") && !tipoLower.includes("ferias")) {
+        return false;
+      }
       const dataNorm = normalizarDataParaDDMMYYYY(s.dataOcorrencia || "");
       return dataNorm === dataStr || solicitacaoAtestadoCobreDia(s, colab.id, dataStr);
     });
 
     if (modo === "limpar") {
       const idsParaRemover = new Set(
-        atestadosDoDia
+        ocorrenciasDoDia
           .filter((s) => (Number(s.diasAfastamento) || 1) <= 1 || normalizarDataParaDDMMYYYY(s.dataOcorrencia || "") === dataStr)
           .map((s) => s.id)
       );
@@ -3325,18 +3418,55 @@ export default function App() {
           fetch(`/api/solicitacoes/${idRemover}`, { method: "DELETE" }).catch(() => {});
         }
       }
-      showToast("aviso", "Observação Removida", `O registro de atestado/observação do dia ${dataStr} foi limpo.`);
+      showToast("aviso", "Observação Removida", `A ocorrência do dia ${dataStr} foi limpa.`);
       return;
     }
 
     const idsAntigosDoDia = new Set(
-      atestadosDoDia
+      ocorrenciasDoDia
         .filter((s) => normalizarDataParaDDMMYYYY(s.dataOcorrencia || "") === dataStr)
         .map((s) => s.id)
     );
     for (const idAntigo of idsAntigosDoDia) {
       deleteDoc(doc(db, "solicitacoes_ajustes", idAntigo)).catch(() => {});
       fetch(`/api/solicitacoes/${idAntigo}`, { method: "DELETE" }).catch(() => {});
+    }
+
+    if (modo === "ferias") {
+      const novaFeriasDia: SolicitacaoAjuste = {
+        id: `FERIAS_DIA_${diaAlvo.dia}_${colab.id}_${Date.now()}`,
+        colaboradorId: colab.id,
+        colaboradorNome: colab.nome,
+        colaboradorCargo: colab.cargo || "Colaborador",
+        tipo: "Férias",
+        dataOcorrencia: dataStr,
+        dataFim: dataStr,
+        diasAfastamento: 1,
+        descricaoJustificativa: "Férias Programadas (lançado no Espelho & Fechamento)",
+        status: "Aprovado",
+        dataSolicitacao: new Date().toLocaleString("pt-BR"),
+        dataAprovacao: new Date().toLocaleString("pt-BR"),
+        aprovadoPor: "Administrador DP",
+      };
+
+      const solicsSemAntigos = solicitacoes.filter((s) => !idsAntigosDoDia.has(s.id));
+      const solicsAtualizadas = [novaFeriasDia, ...solicsSemAntigos];
+      setSolicitacoes(solicsAtualizadas);
+      localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(solicsAtualizadas));
+
+      setDoc(doc(db, "solicitacoes_ajustes", novaFeriasDia.id), cleanForFirestore(novaFeriasDia)).catch(() => {});
+      fetch("/api/solicitacoes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(novaFeriasDia),
+      }).catch(() => {});
+
+      showToast(
+        "sucesso",
+        "Férias Aplicadas no Dia",
+        `Dia ${String(diaAlvo.dia).padStart(2, "0")} (${dataStr}) marcado como Férias e excluído do cômputo da folha.`
+      );
+      return;
     }
 
     const ehIntegral = modo === "dia";
@@ -3403,17 +3533,48 @@ export default function App() {
 
     const obsTexto = (diaAlvo.observacao || "").trim();
     const obsLower = obsTexto.toLowerCase();
-    const indicaAtestado = obsLower.includes("atestado") || obsLower.includes("médico");
+    const indicaFerias = obsLower.includes("férias") || obsLower.includes("ferias");
+    const indicaAtestado = !indicaFerias && (obsLower.includes("atestado") || obsLower.includes("médico"));
     const dataStr = diaAlvo.dataStr;
 
-    const atestadosExatos = solicitacoes.filter(
+    const ocorrenciasExatas = solicitacoes.filter(
       (s) =>
         s.colaboradorId === colab.id &&
-        s.tipo?.toLowerCase().includes("atestado") &&
+        (s.tipo?.toLowerCase().includes("atestado") ||
+          s.tipo?.toLowerCase().includes("férias") ||
+          s.tipo?.toLowerCase().includes("ferias")) &&
         normalizarDataParaDDMMYYYY(s.dataOcorrencia || "") === dataStr
     );
 
-    if (indicaAtestado) {
+    if (indicaFerias) {
+      const jaCoberto = solicitacoes.some((s) => solicitacaoAtestadoCobreDia(s, colab.id, dataStr));
+      if (!jaCoberto) {
+        const novaFerias: SolicitacaoAjuste = {
+          id: `FERIAS_DIA_${diaAlvo.dia}_${colab.id}_${Date.now()}`,
+          colaboradorId: colab.id,
+          colaboradorNome: colab.nome,
+          colaboradorCargo: colab.cargo || "Colaborador",
+          tipo: "Férias",
+          dataOcorrencia: dataStr,
+          dataFim: dataStr,
+          diasAfastamento: 1,
+          descricaoJustificativa: obsTexto || "Férias Programadas",
+          status: "Aprovado",
+          dataSolicitacao: new Date().toLocaleString("pt-BR"),
+          dataAprovacao: new Date().toLocaleString("pt-BR"),
+          aprovadoPor: "Administrador DP",
+        };
+        const atualizadas = [novaFerias, ...solicitacoes];
+        setSolicitacoes(atualizadas);
+        localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
+        setDoc(doc(db, "solicitacoes_ajustes", novaFerias.id), cleanForFirestore(novaFerias)).catch(() => {});
+        fetch("/api/solicitacoes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(novaFerias),
+        }).catch(() => {});
+      }
+    } else if (indicaAtestado) {
       const jaCoberto = solicitacoes.some((s) => solicitacaoAtestadoCobreDia(s, colab.id, dataStr));
       if (!jaCoberto) {
         const ehParcial = obsLower.includes("parcial") || obsLower.includes("consulta");
@@ -3442,12 +3603,12 @@ export default function App() {
           body: JSON.stringify(novoAtestado),
         }).catch(() => {});
       }
-    } else if (obsTexto === "" && atestadosExatos.length > 0) {
-      const idsRemover = new Set(atestadosExatos.map((s) => s.id));
+    } else if (obsTexto === "" && ocorrenciasExatas.length > 0) {
+      const idsRemover = new Set(ocorrenciasExatas.map((s) => s.id));
       const atualizadas = solicitacoes.filter((s) => !idsRemover.has(s.id));
       setSolicitacoes(atualizadas);
       localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
-      for (const s of atestadosExatos) {
+      for (const s of ocorrenciasExatas) {
         deleteDoc(doc(db, "solicitacoes_ajustes", s.id)).catch(() => {});
         fetch(`/api/solicitacoes/${s.id}`, { method: "DELETE" }).catch(() => {});
       }
@@ -3554,11 +3715,33 @@ export default function App() {
       if (colab) {
         fechamentoAtual.dias.forEach((d) => {
           const obsLower = (d.observacao || "").toLowerCase();
-          const ehAtest = obsLower.includes("atestado") || obsLower.includes("médico");
-          if (!ehAtest) return;
+          const ehFerias = obsLower.includes("férias") || obsLower.includes("ferias");
+          const ehAtest = !ehFerias && (obsLower.includes("atestado") || obsLower.includes("médico"));
+          if (!ehAtest && !ehFerias) return;
 
           const jaExiste = solicsAtualizadas.some((s) => solicitacaoAtestadoCobreDia(s, colab.id, d.dataStr));
           if (!jaExiste) {
+            if (ehFerias) {
+              const novaFerias: SolicitacaoAjuste = {
+                id: `FERIAS_DIA_${d.dia}_${colab.id}_${Date.now()}_${d.dia}`,
+                colaboradorId: colab.id,
+                colaboradorNome: colab.nome,
+                colaboradorCargo: colab.cargo || "Colaborador",
+                tipo: "Férias",
+                dataOcorrencia: d.dataStr,
+                dataFim: d.dataStr,
+                diasAfastamento: 1,
+                descricaoJustificativa: (d.observacao || "").trim() || "Férias Programadas",
+                status: "Aprovado",
+                dataSolicitacao: new Date().toLocaleString("pt-BR"),
+                dataAprovacao: new Date().toLocaleString("pt-BR"),
+                aprovadoPor: "Administrador DP",
+              };
+              solicsAtualizadas = [novaFerias, ...solicsAtualizadas];
+              novosAtestadosParaPersistir.push(novaFerias);
+              houveNovoAtestado = true;
+              return;
+            }
             const ehParcial = obsLower.includes("parcial") || obsLower.includes("consulta");
             const novoAtest: SolicitacaoAjuste = {
               id: `${ehParcial ? "ATEST_PARC" : "ATEST_DIA"}_${d.dia}_${colab.id}_${Date.now()}_${d.dia}`,
@@ -3978,12 +4161,16 @@ export default function App() {
 
       const obsTexto = (dia.observacao || "").trim();
       const obsLower = obsTexto.toLowerCase();
-      const ehAtestado = obsLower.includes("atestado") || obsLower.includes("médico");
+      const ehFerias = obsLower.includes("férias") || obsLower.includes("ferias");
+      const ehAtestado = !ehFerias && (obsLower.includes("atestado") || obsLower.includes("médico"));
       const ehAtestadoParcial = ehAtestado && obsLower.includes("parcial");
-      const ehFalta = obsLower.includes("falta");
+      const ehFalta = !ehFerias && obsLower.includes("falta");
       const ehFolgaDsr = obsLower === "dsr" || obsLower === "folga";
 
-      if (ehAtestado) {
+      if (ehFerias) {
+        doc.setFillColor(224, 242, 254); // Soft sky highlight for Férias days
+        doc.rect(14, y - 3.5, pageWidth - 28, 5, "F");
+      } else if (ehAtestado) {
         doc.setFillColor(236, 253, 245); // Soft emerald highlight for Atestado days
         doc.rect(14, y - 3.5, pageWidth - 28, 5, "F");
       } else if (idx % 2 === 1) {
@@ -3996,7 +4183,7 @@ export default function App() {
       doc.text(String(dia.dia).padStart(2, "0"), 15, y);
       doc.text(dia.diaSemana, 22.5, y);
 
-      if (ehAtestado && !dia.entrada1 && !dia.saida1 && !dia.entrada2 && !dia.saida2) {
+      if (ehFerias || (ehAtestado && !dia.entrada1 && !dia.saida1 && !dia.entrada2 && !dia.saida2)) {
         doc.setTextColor(148, 163, 184);
       }
       doc.text(dia.entrada1 || "--:--", 32, y);
@@ -4005,7 +4192,13 @@ export default function App() {
       doc.text(dia.saida2 || "--:--", 69.5, y);
 
       doc.setTextColor(15, 23, 42);
-      if (ehAtestado && (dia.minutosTrabalhados || 0) === 0) {
+      if (ehFerias) {
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(2, 132, 199);
+        doc.text("Férias", 82, y);
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(15, 23, 42);
+      } else if (ehAtestado && (dia.minutosTrabalhados || 0) === 0) {
         doc.setFont("helvetica", "bold");
         doc.setTextColor(5, 150, 105);
         doc.text("Abonado", 82, y);
@@ -4017,19 +4210,25 @@ export default function App() {
 
       // Banco de horas diário (positivo ou negativo)
       const saldoDia = (dia.minutosBancoCredito || 0) - (dia.minutosBancoDebito || 0);
-      if (saldoDia !== 0) {
+      if (ehFerias) {
+        doc.text("-", 94.5, y);
+      } else if (saldoDia !== 0) {
         doc.text(minutosParaHora(saldoDia, true), 94.5, y);
       } else {
         doc.text("00:00", 94.5, y);
       }
 
-      doc.text(dia.minutosHE50 ? minutosParaHora(dia.minutosHE50) : "-", 108.5, y);
-      doc.text(dia.minutosHE100 ? minutosParaHora(dia.minutosHE100) : "-", 121.5, y);
-      doc.text(dia.minutosNoturnos ? minutosParaHora(dia.minutosNoturnos) : "-", 136, y);
+      doc.text(!ehFerias && dia.minutosHE50 ? minutosParaHora(dia.minutosHE50) : "-", 108.5, y);
+      doc.text(!ehFerias && dia.minutosHE100 ? minutosParaHora(dia.minutosHE100) : "-", 121.5, y);
+      doc.text(!ehFerias && dia.minutosNoturnos ? minutosParaHora(dia.minutosNoturnos) : "-", 136, y);
 
       // Coluna Ocorrência / Obs.
       let textoObsColuna = obsTexto || "Normal";
-      if (ehAtestado) {
+      if (ehFerias) {
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(2, 132, 199);
+        textoObsColuna = "Férias (Não computado)";
+      } else if (ehAtestado) {
         doc.setFont("helvetica", "bold");
         doc.setTextColor(5, 150, 105);
         textoObsColuna = ehAtestadoParcial ? "Atestado Parcial (Abonado)" : "Atestado Médico (Abonado)";
@@ -5938,6 +6137,7 @@ export default function App() {
               return info.horario;
             }}
             onShowToast={showToast}
+            onAbrirModalFerias={(cid) => handleAbrirModalFerias(cid)}
             onVoltar={() => setAbaAtiva(userRole === "funcionario" ? "baterPonto" : "dashboard")}
           />
         )}
@@ -6089,9 +6289,32 @@ export default function App() {
                   });
                   const saldoMin = fechamentoPortal.saldoAcumuladoFinalMinutos;
                   const ehPositivo = saldoMin >= 0;
+                  const dataAlvoPortalMs = parseDataParaUtcMs(dataRefFormatada);
+                  const feriasAtivasHoje = solicitacoes.find((s) => {
+                    if (s.colaboradorId !== colabAtual.id) return false;
+                    const intervalo = obterIntervaloFeriasMs(s);
+                    return (
+                      intervalo !== null &&
+                      dataAlvoPortalMs !== null &&
+                      dataAlvoPortalMs >= intervalo.inicioMs &&
+                      dataAlvoPortalMs <= intervalo.fimMs
+                    );
+                  });
 
                   return (
                     <div className="space-y-4">
+                      {feriasAtivasHoje && (
+                        <div className="bg-sky-950/50 border border-sky-500/40 rounded-2xl px-4 py-3 flex items-center gap-3 text-xs text-sky-200">
+                          <Palmtree className="w-5 h-5 text-sky-400 shrink-0" />
+                          <div>
+                            <div className="font-bold text-white">Período de Férias Programadas</div>
+                            <p className="text-[11px] text-sky-200/90">
+                              De {normalizarDataParaDDMMYYYY(feriasAtivasHoje.dataOcorrencia)} até{" "}
+                              {normalizarDataParaDDMMYYYY(feriasAtivasHoje.dataFim || feriasAtivasHoje.dataOcorrencia)} — estes dias não são computados na folha de ponto.
+                            </p>
+                          </div>
+                        </div>
+                      )}
                       {/* Terminal Principal de Registro */}
                       <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-7 shadow-xl space-y-6">
                         {/* Cabeçalho do Colaborador & Ações Rápidas */}
@@ -6161,7 +6384,7 @@ export default function App() {
                               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                               <span>
                                 {portalSucessoModal.tipo} registrada às <strong className="font-mono tabular-nums text-white">{portalSucessoModal.hora}</strong>
-                                {portalSucessoModal.distanciaMetros !== undefined && (
+                                {portalSucessoModal.distanciaMetros !== undefined ? (
                                   <>
                                     {" · "}
                                     <strong className={portalSucessoModal.dentroDaSede === false ? "text-amber-300" : "text-emerald-200"}>
@@ -6173,6 +6396,8 @@ export default function App() {
                                       </span>
                                     )}
                                   </>
+                                ) : (
+                                  <span className="text-amber-300"> · Localização não disponível</span>
                                 )}
                                 {portalSucessoModal.precisaoMetros !== undefined ? ` · GPS ±${portalSucessoModal.precisaoMetros}m` : ""}
                               </span>
@@ -6874,6 +7099,12 @@ export default function App() {
                       {fechamentoAtual.diasAtestado} {fechamentoAtual.diasAtestado === 1 ? "dia com atestado" : "dias com atestado"}
                     </span>
                   )}
+                  {(fechamentoAtual.diasFerias || 0) > 0 && (
+                    <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30 inline-flex items-center gap-1.5">
+                      <Palmtree className="w-3.5 h-3.5" />
+                      {fechamentoAtual.diasFerias} {fechamentoAtual.diasFerias === 1 ? "dia de férias" : "dias de férias"}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-400">
                   Cargo: {fechamentoAtual.colaboradorCargo} • Salário Base: R$ {(Number(fechamentoAtual.salarioBase) || 2450).toFixed(2)} (Valor Hora: R$ {(Number(fechamentoAtual.valorHora) || 11.14).toFixed(2)})
@@ -6881,6 +7112,14 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleAbrirModalFerias(fechamentoAtual.colaboradorId)}
+                  className="px-3.5 py-2 bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white text-xs font-bold rounded-xl border border-sky-500/30 flex items-center gap-1.5 transition-all cursor-pointer"
+                  title="Programar período de férias para este colaborador"
+                >
+                  <Palmtree className="w-3.5 h-3.5" /> Programar Férias
+                </button>
                 <button
                   type="button"
                   onClick={() => handlePuxarDadosFolhaVisualParaFechamento(fechamentoAtual.colaboradorId, fechamentoAtual.mesAno)}
@@ -7125,7 +7364,8 @@ export default function App() {
                       const ehFimDeSemana = d.diaSemana === "Sáb" || d.diaSemana === "Dom";
                       const saldoBanco = (d.minutosBancoCredito || 0) - (d.minutosBancoDebito || 0);
                       const obsLower = (d.observacao || "").toLowerCase();
-                      const ehAtestadoDia = obsLower.includes("atestado") || obsLower.includes("médico");
+                      const ehFeriasDia = obsLower.includes("férias") || obsLower.includes("ferias");
+                      const ehAtestadoDia = !ehFeriasDia && (obsLower.includes("atestado") || obsLower.includes("médico"));
                       const ehAtestadoParcial = ehAtestadoDia && obsLower.includes("parcial");
                       const ehAtestadoIntegral = ehAtestadoDia && !ehAtestadoParcial;
 
@@ -7133,7 +7373,9 @@ export default function App() {
                         <tr
                           key={d.dia}
                           className={`hover:bg-slate-800/40 transition-colors ${
-                            ehAtestadoDia
+                            ehFeriasDia
+                              ? "bg-sky-950/25"
+                              : ehAtestadoDia
                               ? "bg-emerald-950/25"
                               : ehFimDeSemana
                               ? "bg-slate-950/40"
@@ -7201,7 +7443,11 @@ export default function App() {
                             />
                           </td>
                           <td className="py-2 px-3 text-center text-white font-bold">
-                            {ehAtestadoDia && (d.minutosTrabalhados || 0) === 0 ? (
+                            {ehFeriasDia ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30 font-sans inline-block">
+                                Férias
+                              </span>
+                            ) : ehAtestadoDia && (d.minutosTrabalhados || 0) === 0 ? (
                               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-sans inline-block">
                                 Abonado
                               </span>
@@ -7210,7 +7456,7 @@ export default function App() {
                             )}
                           </td>
                           <td className="py-2 px-3 text-center">
-                            {saldoBanco !== 0 ? (
+                            {!ehFeriasDia && saldoBanco !== 0 ? (
                               <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
                                 saldoBanco > 0 ? "bg-emerald-500/10 text-emerald-400" : "bg-rose-500/10 text-rose-400"
                               }`}>
@@ -7221,7 +7467,7 @@ export default function App() {
                             )}
                           </td>
                           <td className="py-2 px-3 text-center">
-                            {d.minutosHE50 ? (
+                            {!ehFeriasDia && d.minutosHE50 ? (
                               <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-sky-500/10 text-sky-300" title={d.minutosAlmocoSuprimido ? `Inclui ${d.minutosAlmocoSuprimido}m de supressão de almoço` : d.diaSemana === "Sáb" ? "Horas de sábado excedentes a 2h (+50%)" : "Excedente > 2h (+50%)"}>
                                 +{minutosParaHora(d.minutosHE50)}
                               </span>
@@ -7230,7 +7476,7 @@ export default function App() {
                             )}
                           </td>
                           <td className="py-2 px-3 text-center">
-                            {d.minutosHE100 ? (
+                            {!ehFeriasDia && d.minutosHE100 ? (
                               <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-500/10 text-amber-300">
                                 +{minutosParaHora(d.minutosHE100)}
                               </span>
@@ -7239,7 +7485,7 @@ export default function App() {
                             )}
                           </td>
                           <td className="py-2 px-3 text-center">
-                            {d.minutosNoturnos ? (
+                            {!ehFeriasDia && d.minutosNoturnos ? (
                               <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-500/10 text-indigo-300">
                                 {minutosParaHora(d.minutosNoturnos)}
                               </span>
@@ -7249,6 +7495,14 @@ export default function App() {
                           </td>
                           <td className="py-2 px-3 font-sans">
                             <div className="space-y-1">
+                              {ehFeriasDia && (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border bg-sky-500/15 text-sky-300 border-sky-500/30">
+                                    <Palmtree className="w-2.5 h-2.5" />
+                                    Férias (Não computado)
+                                  </span>
+                                </div>
+                              )}
                               {ehAtestadoDia && (
                                 <div className="flex items-center gap-1.5">
                                   <span
@@ -7268,14 +7522,16 @@ export default function App() {
                                 value={d.observacao || ""}
                                 onChange={(e) => handleAtualizarBatidaDia(index, "observacao", e.target.value)}
                                 onBlur={() => handlePersistirObservacaoAtestadoBlur(index)}
-                                placeholder="Observação ou Atestado"
+                                placeholder="Observação, Férias ou Atestado"
                                 className={`w-full bg-slate-950 border text-xs focus:ring-1 focus:ring-emerald-500 rounded px-2 py-1 ${
-                                  ehAtestadoDia
+                                  ehFeriasDia
+                                    ? "border-sky-500/40 text-sky-200"
+                                    : ehAtestadoDia
                                     ? "border-emerald-500/40 text-emerald-200"
                                     : "border-slate-800 text-slate-200"
                                 }`}
                               />
-                              <div className="flex items-center gap-1 pt-0.5">
+                              <div className="flex items-center flex-wrap gap-1 pt-0.5">
                                 <button
                                   type="button"
                                   onClick={() => handleAplicarAtestadoEspelho(index, "dia")}
@@ -7300,12 +7556,24 @@ export default function App() {
                                 >
                                   <FileCheck2 className="w-2.5 h-2.5" /> Atestado Parcial
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAplicarAtestadoEspelho(index, "ferias")}
+                                  className={`px-1.5 py-0.5 rounded border text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                                    ehFeriasDia
+                                      ? "bg-cyan-600 text-white border-cyan-400 shadow-sm"
+                                      : "bg-cyan-600/20 hover:bg-cyan-600 text-cyan-300 hover:text-white border-cyan-500/30"
+                                  }`}
+                                  title="Marcar este dia como Férias (não computado na folha)"
+                                >
+                                  <Palmtree className="w-2.5 h-2.5" /> Férias
+                                </button>
                                 {(d.observacao || "").length > 0 && (
                                   <button
                                     type="button"
                                     onClick={() => handleAplicarAtestadoEspelho(index, "limpar")}
                                     className="px-1 py-0.5 text-slate-500 hover:text-rose-400 text-[10px] cursor-pointer"
-                                    title="Limpar observação / remover atestado"
+                                    title="Limpar observação / remover ocorrência"
                                   >
                                     ✕
                                   </button>
@@ -8255,6 +8523,15 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
                   <button
                     type="button"
+                    onClick={() => handleAbrirModalFerias()}
+                    className="px-3.5 py-2.5 bg-sky-500/15 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    title="Programar período de férias para que não sejam computadas na folha de ponto"
+                  >
+                    <Palmtree className="w-3.5 h-3.5" /> Programar Férias
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleLimparRegistrosPonto}
                     className="px-3.5 py-2.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all"
                     title="Limpar somente as batidas e registros de ponto para iniciar hoje, mantendo funcionários e banco de horas"
@@ -9068,8 +9345,35 @@ export default function App() {
                             </button>
                           </div>
 
-                          {/* Seção 3: Dados Salariais & Ação de Lançar Folha */}
-                          <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs">
+                          {/* Períodos de Férias Programadas do Colaborador */}
+                          {(() => {
+                            const feriasColab = solicitacoes.filter((s) => {
+                              if (s.colaboradorId !== c.id) return false;
+                              const tl = String(s.tipo || "").toLowerCase();
+                              return (
+                                (tl.includes("férias") || tl.includes("ferias")) &&
+                                (s.status === "Aprovado" || String(s.status) === "Abonado")
+                              );
+                            });
+                            if (feriasColab.length === 0) return null;
+                            return (
+                              <div className="p-2.5 rounded-2xl bg-sky-950/40 border border-sky-500/30 space-y-1 text-[11px]">
+                                <div className="font-bold text-sky-300 flex items-center gap-1.5">
+                                  <Palmtree className="w-3.5 h-3.5" />
+                                  <span>Férias Programadas ({feriasColab.length})</span>
+                                </div>
+                                {feriasColab.slice(0, 2).map((f) => (
+                                  <div key={f.id} className="text-slate-300 font-mono text-[10px]">
+                                    • {normalizarDataParaDDMMYYYY(f.dataOcorrencia)} até{" "}
+                                    {normalizarDataParaDDMMYYYY(f.dataFim || f.dataOcorrencia)}
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })()}
+
+                          {/* Seção 3: Dados Salariais & Ações */}
+                          <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
                             <div className="font-mono">
                               <span className="text-[10px] text-slate-500 block">Salário Base</span>
                               <span className="font-bold text-white text-xs">
@@ -9080,17 +9384,28 @@ export default function App() {
                               </span>
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setColaboradorSelecionadoId(c.id);
-                                setAbaAtiva("digitalizar");
-                                showToast("sucesso", "Colaborador Selecionado", `Pronto para processar folha de ${c.nome}.`);
-                              }}
-                              className="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold shadow-md shadow-sky-600/20 flex items-center gap-1.5 transition-all"
-                            >
-                              <Upload className="w-3.5 h-3.5" /> Lançar Folha
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleAbrirModalFerias(c.id)}
+                                className="px-3 py-2 bg-sky-500/15 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                                title="Programar / gerenciar férias deste colaborador"
+                              >
+                                <Palmtree className="w-3.5 h-3.5" /> Férias
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setColaboradorSelecionadoId(c.id);
+                                  setAbaAtiva("digitalizar");
+                                  showToast("sucesso", "Colaborador Selecionado", `Pronto para processar folha de ${c.nome}.`);
+                                }}
+                                className="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold shadow-md shadow-sky-600/20 flex items-center gap-1.5 transition-all"
+                              >
+                                <Upload className="w-3.5 h-3.5" /> Lançar Folha
+                              </button>
+                            </div>
                           </div>
                         </div>
                       );
@@ -10049,6 +10364,16 @@ export default function App() {
             </div>
           )}
         </AnimatePresence>
+
+        <ModalProgramarFerias
+          aberta={modalFeriasAberta}
+          colaboradores={colaboradores}
+          colaboradorInicialId={feriasColabInicialId}
+          solicitacoes={solicitacoes}
+          onFechar={() => setModalFeriasAberta(false)}
+          onSalvarFerias={handleSalvarFerias}
+          onExcluirFerias={handleExcluirFerias}
+        />
 
         </ErrorBoundary>
       </main>

@@ -226,12 +226,12 @@ export function capturarGeolocalizacaoTempoReal(
         nivelPrecisao: "indisponivel",
         rotuloPrecisao: "GPS Não Suportado",
         descricaoPrecisao: "Este navegador ou dispositivo não oferece suporte à API de geolocalização.",
-        endereco: "Geolocalização não suportada pelo dispositivo",
+        endereco: "Localização não disponível",
         capturadaEmIso: agora.toISOString(),
         capturadaHoraTexto: horaTexto,
         status: "erro",
         codigoErro: "UNSUPPORTED",
-        erroMensagem: "Navegador sem suporte a geolocalização.",
+        erroMensagem: "Localização não disponível neste dispositivo.",
         fonte: "fallback_sem_gps",
       });
       return;
@@ -316,7 +316,7 @@ export function capturarGeolocalizacaoTempoReal(
         rotuloPrecisao:
           codigoErro === "PERMISSION_DENIED" ? "GPS Não Autorizado" : "GPS Indisponível",
         descricaoPrecisao: erroMensagem,
-        endereco: "Localização GPS não capturada (sem autorização ou sinal)",
+        endereco: "Localização não disponível",
         capturadaEmIso: erroMomento.toISOString(),
         capturadaHoraTexto: erroHora,
         status: "erro",
@@ -349,7 +349,7 @@ export function capturarGeolocalizacaoTempoReal(
                 navigator.geolocation.clearWatch(watchId);
               }
               finalizarComErro(fallbackError);
-            }, 4000);
+            }, Math.min(timeoutMs, 3500));
 
             try {
               watchId = navigator.geolocation.watchPosition(
@@ -379,7 +379,7 @@ export function capturarGeolocalizacaoTempoReal(
           },
           {
             enableHighAccuracy: false,
-            timeout: 8000,
+            timeout: Math.min(timeoutMs, 5000),
             maximumAge: 30000,
           }
         );

@@ -13,6 +13,9 @@ export default defineConfig(() => {
         srcDir: 'src',
         filename: 'service-worker.js',
         strategies: 'injectManifest',
+        injectManifest: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        },
         injectRegister: 'auto',
         registerType: 'autoUpdate',
         manifest: {

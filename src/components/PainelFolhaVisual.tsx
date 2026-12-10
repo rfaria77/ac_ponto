@@ -21,6 +21,7 @@ import {
   HeartPulse,
   Stethoscope,
   FileCheck2,
+  Palmtree,
 } from "lucide-react";
 import {
   BatidaDia,
@@ -64,6 +65,7 @@ interface PainelFolhaVisualProps {
   userRole?: "admin" | "funcionario" | "escolha";
   resolverHorarioColab?: (colab: ColaboradorVisual) => any;
   onShowToast?: (tipo: "sucesso" | "erro" | "aviso", titulo: string, msg: string, acao?: { rotulo: string; onClick: () => void }) => void;
+  onAbrirModalFerias?: (colaboradorId: string) => void;
   onVoltar?: () => void;
 }
 
@@ -76,6 +78,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
   userRole,
   resolverHorarioColab,
   onShowToast,
+  onAbrirModalFerias,
   onVoltar,
 }) => {
   // Colaborador Selecionado
@@ -180,6 +183,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
         diasTrabalhados: 0,
         diasFalta: 0,
         diasAtestado: 0,
+        diasFerias: 0,
         totalHorasTrabalhadasMinutos: 0,
         totalHorasNominaisMinutos: 0,
         saldoAnteriorBancoMinutos: 0,
@@ -596,8 +600,23 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
   // Cálculo individual do dia para colunas TOTAL e EXTRAS obedecendo os critérios gerais da empresa
   const calcularValoresLinha = (d: BatidaDia) => {
     const obs = (d.observacao || "").toLowerCase();
-    const ehAtestado = obs.includes("atestado") || obs.includes("médico") || obs.includes("abonado");
+    const ehFerias = obs.includes("férias") || obs.includes("ferias");
+    const ehAtestado = !ehFerias && (obs.includes("atestado") || obs.includes("médico") || obs.includes("abonado"));
     const ehAtestadoParcial = ehAtestado && obs.includes("parcial");
+
+    if (ehFerias) {
+      return {
+        totalStr: "Férias",
+        extrasStr: "-",
+        extrasNegativo: false,
+        ehFerias: true,
+        ehAtestado: false,
+        ehAtestadoParcial: false,
+        ehFalta: false,
+        tagsCriterios: [] as { texto: string; cor: "bh" | "he50" | "he100" | "deb" | "not" }[],
+        resumoCompacto: "Férias Programadas (Não computado)",
+      };
+    }
 
     const durManha = calcularDuracaoMinutos(d.entrada1, d.saida1);
     const durTarde = calcularDuracaoMinutos(d.entrada2, d.saida2);
@@ -634,6 +653,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
         totalStr: ehAtestadoParcial && totalMin > 0 ? minutosParaHora(totalMin) : "Abonado",
         extrasStr: extrasPositivasMin > 0 ? `+${minutosParaHora(extrasPositivasMin)}` : "00:00",
         extrasNegativo: false,
+        ehFerias: false,
         ehAtestado: true,
         ehAtestadoParcial,
         ehFalta: false,
@@ -659,6 +679,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       totalStr: totalMin > 0 ? minutosParaHora(totalMin) : (ehFalta ? "Falta" : (d.ehFeriado ? "Feriado" : "")),
       extrasStr,
       extrasNegativo,
+      ehFerias: false,
       ehAtestado: false,
       ehAtestadoParcial: false,
       ehFalta,
@@ -759,7 +780,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
         y = 15;
       }
 
-      const { totalStr, extrasStr, extrasNegativo, ehAtestado, resumoCompacto } = calcularValoresLinha(d);
+      const { totalStr, extrasStr, extrasNegativo, ehFerias, ehAtestado, resumoCompacto } = calcularValoresLinha(d);
       const dataStr = `${String(d.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
 
       docPdf.setFont("helvetica", "normal");
@@ -767,7 +788,12 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       docPdf.setFontSize(7.5);
       docPdf.text(dataStr, 26, y + 4, { align: "center" });
 
-      if (ehAtestado && !d.entrada1 && !d.saida1 && !d.entrada2 && !d.saida2) {
+      if (ehFerias) {
+        docPdf.setFont("helvetica", "bold");
+        docPdf.setTextColor(2, 132, 199);
+        docPdf.text("Férias Programadas — Não Computado na Folha", 86, y + 4, { align: "center" });
+        docPdf.setTextColor(0, 0, 0);
+      } else if (ehAtestado && !d.entrada1 && !d.saida1 && !d.entrada2 && !d.saida2) {
         docPdf.setFont("helvetica", "bold");
         docPdf.setTextColor(5, 150, 105);
         docPdf.text("Atestado Médico - Dia Abonado Integralmente", 86, y + 4, { align: "center" });
@@ -908,6 +934,18 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                 <span>+ Lançar Atestado</span>
               </button>
 
+              {onAbrirModalFerias && colaboradorAtual && (
+                <button
+                  type="button"
+                  onClick={() => onAbrirModalFerias(colaboradorAtual.id)}
+                  className="px-3 py-2 rounded-xl bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  title="Programar período de férias para não computar na folha de ponto"
+                >
+                  <Palmtree className="w-3.5 h-3.5" />
+                  <span>+ Programar Férias</span>
+                </button>
+              )}
+
               {/* Botão Zerar Folha */}
               <button
                 type="button"
@@ -1015,6 +1053,14 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                   <span className="text-indigo-800 font-bold">{minutosParaHora(resumoMes.totalAdicionalNoturnoMinutos || 0)}</span>
                 </span>
               )}
+              {(resumoMes.diasFerias || 0) > 0 && (
+                <span>
+                  <strong>Férias:</strong>{" "}
+                  <span className="text-sky-800 font-bold">
+                    {resumoMes.diasFerias} {resumoMes.diasFerias === 1 ? "dia" : "dias"} (Não computado)
+                  </span>
+                </span>
+              )}
             </div>
             <span className="text-[10px] text-gray-600">
               Critérios: Tol. {criterios.toleranciaMinutos}m • BH máx {Math.round(criterios.limiteDiarioBancoMinutos / 60)}h/dia • Almoço mín {criterios.minimoIntervaloAlmocoMinutos}m
@@ -1113,6 +1159,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                     totalStr,
                     extrasStr,
                     extrasNegativo,
+                    ehFerias,
                     ehAtestado,
                     ehAtestadoParcial,
                     ehFalta,
@@ -1154,11 +1201,19 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                       className={`transition-colors group ${
                         userRole !== "funcionario" ? "hover:bg-amber-50 cursor-pointer" : ""
                       } ${
-                        ehAtestado ? "bg-emerald-50/60" : ehHoje ? "bg-emerald-50/70" : ""
+                        ehFerias
+                          ? "bg-sky-50/75"
+                          : ehAtestado
+                          ? "bg-emerald-50/60"
+                          : ehHoje
+                          ? "bg-emerald-50/70"
+                          : ""
                       }`}
                       title={
                         userRole === "funcionario"
                           ? "Visualização de ponto (Edição manual restrita ao Administrador / DP)"
+                          : ehFerias
+                          ? "Período de férias programadas (Não computado na folha)"
                           : ehAtestado
                           ? "Dia abonado por atestado médico (Clique para ver/editar)"
                           : resumoCompacto
@@ -1179,8 +1234,20 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                         </div>
                       </td>
 
-                      {/* SE FOR ATESTADO MÉDICO INTEGRAL (SEM BATIDAS): EXIBE FAIXA DE ABONO INTEGRAL */}
-                      {ehAtestado && !ehAtestadoComBatidas ? (
+                      {/* SE FOR FÉRIAS OU ATESTADO INTEGRAL: EXIBE FAIXA CORRESPONENTE */}
+                      {ehFerias ? (
+                        <td
+                          colSpan={6}
+                          className="border-r-2 border-black py-1.5 px-3 bg-sky-50 text-sky-950 font-bold text-xs tracking-wide"
+                        >
+                          <div className="flex items-center justify-center gap-2">
+                            <Palmtree className="w-4 h-4 text-sky-600 inline" />
+                            <span>
+                              {d.observacao || "Férias Programadas"} — Período Não Computado na Folha de Ponto
+                            </span>
+                          </div>
+                        </td>
+                      ) : ehAtestado && !ehAtestadoComBatidas ? (
                         <td
                           colSpan={6}
                           className="border-r-2 border-black py-1.5 px-3 bg-emerald-50 text-emerald-950 font-bold text-xs tracking-wide"
@@ -1242,9 +1309,11 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                         </>
                       )}
 
-                      {/* TOTAL: COLUNA COM FUNDO AZUL SUAVE #D9E8F5 (OU VERDE SE ABONADO) */}
+                      {/* TOTAL: COLUNA COM FUNDO AZUL SUAVE #D9E8F5 (OU VERDE SE ABONADO / AZUL CÉU SE FÉRIAS) */}
                       <td className={`border-r-2 border-black py-1 px-2 font-mono font-bold text-center ${
-                        ehAtestado
+                        ehFerias
+                          ? "bg-sky-100 text-sky-950"
+                          : ehAtestado
                           ? "bg-emerald-100 text-emerald-950"
                           : ehFalta
                           ? "bg-rose-50 text-rose-700"
@@ -1264,7 +1333,9 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
 
                       {/* EXTRAS: COLUNA COM FUNDO PÊSSEGO/ÂMBAR #FCEFD2 OBEDECENDO OS CRITÉRIOS GERAIS */}
                       <td className={`py-1 px-1.5 font-mono font-bold text-center ${
-                        ehAtestado
+                        ehFerias
+                          ? "bg-sky-50 text-sky-800"
+                          : ehAtestado
                           ? "bg-emerald-50 text-emerald-950"
                           : extrasNegativo
                           ? "bg-rose-50 text-rose-800"
@@ -1346,8 +1417,30 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
               </button>
             </div>
 
-            {/* SEÇÃO RÁPIDA DE ATESTADO MÉDICO: ATESTADO DO DIA VS ATESTADO PARCIAL */}
-            {diaEditando.observacao?.toLowerCase().includes("atestado") ? (
+            {/* SEÇÃO RÁPIDA DE FÉRIAS OU ATESTADO MÉDICO */}
+            {(diaEditando.observacao?.toLowerCase().includes("férias") ||
+              diaEditando.observacao?.toLowerCase().includes("ferias")) ? (
+              <div className="p-3.5 rounded-2xl bg-sky-950/60 border border-sky-500/40 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs text-sky-300">
+                  <Palmtree className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span>
+                    Este dia está em <strong>{diaEditando.observacao}</strong> (não computado na folha).
+                  </span>
+                </div>
+                {onAbrirModalFerias && colaboradorAtual && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalEdicaoAberta(false);
+                      onAbrirModalFerias(colaboradorAtual.id);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-bold text-white transition-colors shrink-0 cursor-pointer"
+                  >
+                    Gerenciar Férias
+                  </button>
+                )}
+              </div>
+            ) : diaEditando.observacao?.toLowerCase().includes("atestado") ? (
               <div className="p-3.5 rounded-2xl bg-emerald-950/60 border border-emerald-500/40 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 text-xs text-emerald-300">
                   <HeartPulse className="w-4 h-4 text-emerald-400 shrink-0" />

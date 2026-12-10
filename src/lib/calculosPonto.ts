@@ -105,6 +105,7 @@ export interface ResumoMensalFechamento {
   diasTrabalhados: number;
   diasFalta: number;
   diasAtestado: number;
+  diasFerias: number;
   totalHorasTrabalhadasMinutos: number;
   totalHorasNominaisMinutos: number;
   // Banco de Horas
@@ -227,6 +228,7 @@ export function calcularFechamentoMensal(
   let diasTrabalhados = 0;
   let diasFalta = 0;
   let diasAtestado = 0;
+  let diasFerias = 0;
   const [mesStrParse, anoStrParse] = (dadosGerais.mesAno || "").split("/");
   const mesNumero = parseInt(mesStrParse, 10) || (new Date().getMonth() + 1);
   const anoNumero = parseInt(anoStrParse, 10) || new Date().getFullYear();
@@ -276,8 +278,24 @@ export function calcularFechamentoMensal(
     );
 
     const obsLower = (d.observacao || "").toLowerCase();
-    const ehAtestado = obsLower.includes("atestado") || obsLower.includes("médico");
+    const ehFerias = obsLower.includes("férias") || obsLower.includes("ferias");
+    const ehAtestado = !ehFerias && (obsLower.includes("atestado") || obsLower.includes("médico"));
     const ehFolgaOuDSR = obsLower.includes("folga") || obsLower.includes("dsr") || d.diaSemana === "Dom";
+
+    if (ehFerias) {
+      diasFerias++;
+      d.minutosTrabalhados = 0;
+      d.minutosIntervaloAlmoco = 0;
+      d.minutosNoturnos = 0;
+      d.minutosJornadaNominal = 0;
+      d.minutosAlmocoSuprimido = 0;
+      d.minutosBancoCredito = 0;
+      d.minutosBancoDebito = 0;
+      d.minutosHE50 = 0;
+      d.minutosHE100 = 0;
+      return d;
+    }
+
     const ehFalta =
       obsLower.includes("falta") ||
       (!ehDiaFuturoOuHoje &&
@@ -435,6 +453,7 @@ export function calcularFechamentoMensal(
     diasTrabalhados,
     diasFalta,
     diasAtestado,
+    diasFerias,
     totalHorasTrabalhadasMinutos: totalTrabalhadas,
     totalHorasNominaisMinutos: totalNominais,
     saldoAnteriorBancoMinutos: saldoAnterior,
@@ -581,6 +600,38 @@ export function normalizarDataParaDDMMYYYY(dataStr: string): string {
   return limpo;
 }
 
+export function parseDataParaUtcMs(dataStr: string): number | null {
+  const norm = normalizarDataParaDDMMYYYY(dataStr || "");
+  if (!norm) return null;
+  const p = norm.split("/");
+  if (p.length !== 3) return null;
+  const dia = parseInt(p[0], 10);
+  const mes = parseInt(p[1], 10);
+  const ano = parseInt(p[2], 10);
+  if (!dia || !mes || !ano || mes < 1 || mes > 12 || dia < 1 || dia > 31) return null;
+  return Date.UTC(ano, mes - 1, dia);
+}
+
+export function obterIntervaloFeriasMs(solicit: any): { inicioMs: number; fimMs: number } | null {
+  if (!solicit) return null;
+  const tipoLower = String(solicit.tipo || "").toLowerCase();
+  if (!tipoLower.includes("férias") && !tipoLower.includes("ferias")) return null;
+  const statusStr = String(solicit.status || "");
+  if (statusStr !== "Aprovado" && statusStr !== "Abonado") return null;
+
+  const inicioMs = parseDataParaUtcMs(solicit.dataOcorrencia || "");
+  if (inicioMs === null) return null;
+
+  let fimMs = solicit.dataFim ? parseDataParaUtcMs(solicit.dataFim) : null;
+  if (fimMs === null) {
+    const diasQtd = Math.max(1, Number(solicit.diasAfastamento) || 1);
+    fimMs = inicioMs + (diasQtd - 1) * 86400000;
+  }
+  if (fimMs < inicioMs) fimMs = inicioMs;
+
+  return { inicioMs, fimMs };
+}
+
 /**
  * Unifica e sincroniza batidas (punches) e solicitações (atestados / esquecimentos) em uma grade de dias.
  * Ordem de precedência:
@@ -704,6 +755,32 @@ export function sincronizarBatidasComDias(
     }
   });
 
+  // 5. Férias Programadas aprovadas (período multi-dia / multi-mês não computado na folha)
+  solicitacoes.forEach((ferias) => {
+    if (ferias.colaboradorId !== colaboradorId) return;
+    const intervalo = obterIntervaloFeriasMs(ferias);
+    if (!intervalo) return;
+
+    const motivoRaw = String(ferias.descricaoJustificativa || ferias.descricao || "").trim();
+    const labelFerias =
+      motivoRaw && !motivoRaw.toLowerCase().includes("férias") && !motivoRaw.toLowerCase().includes("ferias")
+        ? `Férias — ${motivoRaw}`
+        : motivoRaw || "Férias Programadas";
+
+    novosDias.forEach((d, idx) => {
+      const diaMs = Date.UTC(ano, mes - 1, d.dia);
+      if (diaMs >= intervalo.inicioMs && diaMs <= intervalo.fimMs) {
+        novosDias[idx].observacao = labelFerias;
+        novosDias[idx].entrada1 = "";
+        novosDias[idx].saida1 = "";
+        novosDias[idx].entrada2 = "";
+        novosDias[idx].saida2 = "";
+        novosDias[idx].entrada3 = "";
+        novosDias[idx].saida3 = "";
+      }
+    });
+  });
+
   return novosDias;
 }
 
@@ -777,6 +854,12 @@ export function mesTemAtividadeParaColaborador(
   return solicitacoes.some((s) => {
     if (!s || s.colaboradorId !== colaboradorId) return false;
     if (s.status !== "Aprovado" && s.status !== "Abonado") return false;
+    const intervaloFerias = obterIntervaloFeriasMs(s);
+    if (intervaloFerias) {
+      const inicioMesMs = Date.UTC(ano, mes - 1, 1);
+      const fimMesMs = Date.UTC(ano, mes, 0);
+      return intervaloFerias.inicioMs <= fimMesMs && intervaloFerias.fimMs >= inicioMesMs;
+    }
     if (!s.dataOcorrencia) return false;
     const norm = normalizarDataParaDDMMYYYY(s.dataOcorrencia);
     const p = norm.split("/");

@@ -872,10 +872,11 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
 
                       <td className="py-3.5 px-3 text-center font-mono tabular-nums whitespace-nowrap">
                         <div className="font-bold text-slate-200">{f.diasTrabalhados}d</div>
-                        {(f.diasFalta > 0 || f.diasAtestado > 0) && (
+                        {(f.diasFalta > 0 || f.diasAtestado > 0 || (f.diasFerias || 0) > 0) && (
                           <div className="text-[10px] space-x-1.5">
                             {f.diasFalta > 0 && <span className="text-rose-400">{f.diasFalta}f</span>}
                             {f.diasAtestado > 0 && <span className="text-sky-400">{f.diasAtestado}at</span>}
+                            {(f.diasFerias || 0) > 0 && <span className="text-cyan-400">{f.diasFerias}fér</span>}
                           </div>
                         )}
                       </td>

@@ -130,15 +130,15 @@ export function gerarComprovantePDF(comprovante: ComprovantePonto) {
   doc.text(`Data/Hora Transmissão: ${new Date().toLocaleString("pt-BR")}`, 6, 92);
 
   const compGeo = comprovante.geolocalizacao;
-  if (compGeo?.endereco) {
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6);
-    const precisaoTxt =
-      compGeo.precisaoMetros !== undefined ? ` (±${compGeo.precisaoMetros} m)` : "";
-    doc.text(`GPS${precisaoTxt}: ${compGeo.endereco.slice(0, 44)}`, 6, 96);
-  }
-
   if (compGeo?.distanciaMetros !== undefined) {
+    if (compGeo.endereco) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6);
+      const precisaoTxt =
+        compGeo.precisaoMetros !== undefined ? ` (±${compGeo.precisaoMetros} m)` : "";
+      doc.text(`GPS${precisaoTxt}: ${compGeo.endereco.slice(0, 44)}`, 6, 96);
+    }
+
     doc.setFont("helvetica", "bold");
     doc.setFontSize(6.5);
     const statusSede =
@@ -152,6 +152,10 @@ export function gerarComprovantePDF(comprovante: ComprovantePonto) {
       6,
       100
     );
+  } else {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.text("Localização: Localização não disponível", 6, 96);
   }
 
   doc.line(5, 104, 75, 104);
@@ -179,16 +183,24 @@ export function gerarComprovantePDF(comprovante: ComprovantePonto) {
  * Gera texto formatado para envio direto via WhatsApp ou cópia
  */
 export function gerarTextoWhatsAppComprovante(comprovante: ComprovantePonto): string {
-  const distTexto =
-    comprovante.geolocalizacao?.distanciaMetros !== undefined
-      ? `${formatarDistanciaLegivel(comprovante.geolocalizacao.distanciaMetros)}${
-          comprovante.geolocalizacao.dentroDaSede === true
-            ? " (Na sede)"
-            : comprovante.geolocalizacao.dentroDaSede === false
-            ? " (Local externo)"
-            : ""
-        }`
-      : "Não informada";
+  const temDistancia = comprovante.geolocalizacao?.distanciaMetros !== undefined;
+  const distTexto = temDistancia
+    ? `${formatarDistanciaLegivel(comprovante.geolocalizacao?.distanciaMetros)}${
+        comprovante.geolocalizacao?.dentroDaSede === true
+          ? " (Na sede)"
+          : comprovante.geolocalizacao?.dentroDaSede === false
+          ? " (Local externo)"
+          : ""
+      }`
+    : "Localização não disponível";
+
+  const blocoLocalizacao = temDistancia
+    ? `📍 *Localização GPS:* ${comprovante.geolocalizacao?.endereco || "Localização registrada"}${
+        comprovante.geolocalizacao?.precisaoMetros !== undefined
+          ? ` (Precisão: ±${comprovante.geolocalizacao.precisaoMetros} m)`
+          : ""
+      }\n📏 *Distância da Sede:* ${distTexto}`
+    : `📍 *Localização:* Localização não disponível`;
 
   return `*📋 COMPROVANTE DE REGISTRO DE PONTO (Portaria 671 MTE)*
 🏢 *${comprovante.empresa.razaoSocial}*
@@ -202,12 +214,7 @@ CNPJ: ${comprovante.empresa.cnpj}
 ⏰ *Horário Oficial:* ${comprovante.hora}
 🔢 *NSR:* ${String(comprovante.nsr).padStart(9, "0")}
 
-📍 *Localização GPS:* ${comprovante.geolocalizacao?.endereco || "Base Homologada (Tupaciguara - MG)"}${
-    comprovante.geolocalizacao?.precisaoMetros !== undefined
-      ? ` (Precisão: ±${comprovante.geolocalizacao.precisaoMetros} m)`
-      : ""
-  }
-📏 *Distância da Sede:* ${distTexto}
+${blocoLocalizacao}
 🔐 *Hash SHA-256:* ${comprovante.hashSha256.slice(0, 24)}...
 
 _Comprovante digital emitido pelo Ponto A&C com certificação biométrica e geolocalização._`;
