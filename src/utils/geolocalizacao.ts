@@ -8,6 +8,7 @@ export interface SedeEmpresaConfig {
   lat: number;
   lon: number;
   raioPermitidoMetros: number;
+  exigirLocalizacaoObrigatoria?: boolean;
 }
 
 export interface LeituraGeolocalizacao {
@@ -34,6 +35,7 @@ export const SEDE_EMPRESA_PADRAO: SedeEmpresaConfig = {
   lat: -18.59969,
   lon: -48.016335,
   raioPermitidoMetros: 200,
+  exigirLocalizacaoObrigatoria: false,
 };
 
 export function isDispositivoIOS(): boolean {

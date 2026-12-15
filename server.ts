@@ -72,6 +72,7 @@ let sedeConfig = {
   lat: -18.59969,
   lon: -48.016335,
   raioMaximoMetros: 150.0,
+  exigirLocalizacaoObrigatoria: false,
 };
 
 
@@ -422,6 +423,10 @@ async function inicializarDadosFirestore() {
               : typeof dadosSede.raioPermitidoMetros === "number"
               ? dadosSede.raioPermitidoMetros
               : sedeConfig.raioMaximoMetros,
+          exigirLocalizacaoObrigatoria:
+            typeof dadosSede.exigirLocalizacaoObrigatoria === "boolean"
+              ? dadosSede.exigirLocalizacaoObrigatoria
+              : sedeConfig.exigirLocalizacaoObrigatoria,
         };
         salvarDadosEmDisco();
       }
@@ -529,13 +534,16 @@ app.get("/api/sede", (req, res) => {
 });
 
 app.post("/api/sede", (req, res) => {
-  const { nome, lat, lon, raioMaximoMetros, raioPermitidoMetros } = req.body;
+  const { nome, lat, lon, raioMaximoMetros, raioPermitidoMetros, exigirLocalizacaoObrigatoria } = req.body;
   if (typeof nome === "string" && nome.trim()) sedeConfig.nome = nome.trim();
   if (typeof lat === "number" && !Number.isNaN(lat)) sedeConfig.lat = lat;
   if (typeof lon === "number" && !Number.isNaN(lon)) sedeConfig.lon = lon;
   const raio = typeof raioMaximoMetros === "number" ? raioMaximoMetros : raioPermitidoMetros;
   if (typeof raio === "number" && !Number.isNaN(raio) && raio > 0) {
     sedeConfig.raioMaximoMetros = raio;
+  }
+  if (typeof exigirLocalizacaoObrigatoria === "boolean") {
+    sedeConfig.exigirLocalizacaoObrigatoria = exigirLocalizacaoObrigatoria;
   }
   salvarDadosEmDisco();
   if (firestoreDb) {
@@ -548,6 +556,7 @@ app.post("/api/sede", (req, res) => {
         lon: sedeConfig.lon,
         raioMaximoMetros: sedeConfig.raioMaximoMetros,
         raioPermitidoMetros: sedeConfig.raioMaximoMetros,
+        exigirLocalizacaoObrigatoria: Boolean(sedeConfig.exigirLocalizacaoObrigatoria),
       }),
       { merge: true }
     ).catch(() => {});

@@ -74,7 +74,8 @@
         "nome": { "type": "string" },
         "lat": { "type": "number" },
         "lon": { "type": "number" },
-        "raioMaximoMetros": { "type": "number" }
+        "raioMaximoMetros": { "type": "number" },
+        "exigirLocalizacaoObrigatoria": { "type": "boolean" }
       },
       "required": ["id"]
     },

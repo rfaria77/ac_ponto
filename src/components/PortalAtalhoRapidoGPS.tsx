@@ -114,6 +114,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
   onRegistrarBatidaComGps,
 }) => {
   const sedeAtiva = sedeConfig || SEDE_EMPRESA_PADRAO;
+  const exigirLocalizacaoObrigatoria = Boolean(sedeAtiva.exigirLocalizacaoObrigatoria);
   const ehIOS = isDispositivoIOS();
   const dentroDeIframe = isDentroDeIframe();
   const emPWA = isPWAStandalone();
@@ -280,6 +281,25 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
         setPermissaoGps("unsupported");
       }
 
+      const capturaValida =
+        gpsNoMomentoDoClique.status === "sucesso" &&
+        gpsNoMomentoDoClique.lat !== undefined &&
+        gpsNoMomentoDoClique.lon !== undefined;
+
+      if (exigirLocalizacaoObrigatoria && !capturaValida) {
+        if (onFeedbackGps) {
+          onFeedbackGps(
+            "erro",
+            "Localização Obrigatória",
+            gpsNoMomentoDoClique.erroMensagem ||
+              (ehIOS
+                ? "A empresa exige localização GPS ativa para registrar o ponto. Libere a localização no iPhone e tente novamente."
+                : "A empresa exige localização GPS ativa para registrar o ponto. Autorize o GPS no navegador e tente novamente.")
+          );
+        }
+        return;
+      }
+
       await onRegistrarBatidaComGps(campo, gpsNoMomentoDoClique);
     } finally {
       setCampoCapturando(null);
@@ -311,20 +331,51 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
     <div className="space-y-5">
       {/* Aviso + Botão de Autorização Forçada da Localização (com suporte dedicado para iPhone/iOS) */}
       {precisaAutorizarGps && !buscandoGps && (
-        <div className="rounded-2xl p-4 border space-y-3 text-xs bg-slate-900/70 border-slate-700/80 text-slate-300">
+        <div
+          className={`rounded-2xl p-4 border space-y-3 text-xs ${
+            exigirLocalizacaoObrigatoria
+              ? "bg-rose-950/35 border-rose-500/40 text-rose-100"
+              : "bg-slate-900/70 border-slate-700/80 text-slate-300"
+          }`}
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5">
               {ehIOS ? (
-                <Smartphone className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                <Smartphone
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    exigirLocalizacaoObrigatoria ? "text-rose-400" : "text-amber-400"
+                  }`}
+                />
               ) : (
-                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                <ShieldAlert
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    exigirLocalizacaoObrigatoria ? "text-rose-400" : "text-amber-400"
+                  }`}
+                />
               )}
               <div className="space-y-0.5">
-                <div className="font-bold text-white">
-                  Localização não disponível
+                <div className="font-bold text-white flex flex-wrap items-center gap-2">
+                  <span>
+                    {exigirLocalizacaoObrigatoria
+                      ? "Localização obrigatória para registrar o ponto"
+                      : "Localização não disponível"}
+                  </span>
+                  {exigirLocalizacaoObrigatoria && (
+                    <span className="px-2 py-0.5 rounded-md bg-rose-500/20 border border-rose-500/30 text-rose-300 text-[10px] font-bold uppercase tracking-wide">
+                      Exigida pelo Adm
+                    </span>
+                  )}
                 </div>
                 <p className="text-[11px] opacity-90 leading-relaxed">
-                  {bloqueadoNoNavegador
+                  {exigirLocalizacaoObrigatoria
+                    ? bloqueadoNoNavegador
+                      ? ehIOS
+                        ? "O registro de ponto está bloqueado até que o GPS seja liberado no iPhone. Siga os passos abaixo e clique em Forçar GPS Novamente."
+                        : "O registro de ponto está bloqueado até que a localização seja permitida no navegador. Libere o acesso e tente novamente."
+                      : ehIOS
+                      ? "A empresa exige a localização para bater o ponto. Toque em 'Forçar Autorização (iPhone)' ou no botão de registro para autorizar o GPS."
+                      : "A empresa exige a localização GPS ativa para bater o ponto. Toque ao lado para autorizar antes de registrar."
+                    : bloqueadoNoNavegador
                     ? ehIOS
                       ? "O registro de ponto está liberado normalmente sem localização. Caso deseje capturar a distância da sede no iPhone, libere nos ajustes abaixo e clique em Forçar GPS Novamente."
                       : "O registro de ponto está liberado normalmente sem localização. Caso deseje capturar a distância da sede, libere a permissão no navegador e tente novamente."
@@ -489,15 +540,27 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-center gap-2">
-                <span className="flex items-center gap-1.5 text-amber-400">
+                <span
+                  className={`flex items-center gap-1.5 ${
+                    exigirLocalizacaoObrigatoria ? "text-rose-300 font-semibold" : "text-amber-400"
+                  }`}
+                >
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span>Localização não disponível</span>
+                  <span>
+                    {exigirLocalizacaoObrigatoria
+                      ? "GPS obrigatório · Autorize para bater o ponto"
+                      : "Localização não disponível"}
+                  </span>
                 </span>
                 <button
                   type="button"
                   disabled={buscandoGps}
                   onClick={() => solicitarAutorizacaoLocalizacao(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[11px] font-bold transition-colors disabled:opacity-40 cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-bold transition-colors disabled:opacity-40 cursor-pointer ${
+                    exigirLocalizacaoObrigatoria
+                      ? "bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border-rose-500/40"
+                      : "bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30"
+                  }`}
                 >
                   <MapPin className="w-3 h-3" />
                   <span>
