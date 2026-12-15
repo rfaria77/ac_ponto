@@ -13,7 +13,10 @@
         "senha": { "type": "string", "maxLength": 100 },
         "mustChangePassword": { "type": "boolean" },
         "foto": { "type": "string" },
-        "fotoCadastro": { "type": "string" }
+        "fotoCadastro": { "type": "string" },
+        "escalaId": { "type": "string" },
+        "horarioTrabalho": { "type": "object" },
+        "historicoEscalas": { "type": "array" }
       },
       "required": ["id", "nome", "cargo", "departamento"]
     },

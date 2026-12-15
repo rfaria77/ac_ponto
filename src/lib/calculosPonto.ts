@@ -45,6 +45,23 @@ export interface HorarioTrabalhoColab {
   diasSemanaConfig?: Partial<Record<DiasSemanaChave, HorarioDiaSemana>>;
 }
 
+export interface VigenciaEscalaColab {
+  id: string;
+  dataInicio: string; // "DD/MM/YYYY" (inclusive: válida a partir desta data)
+  escalaId?: string;
+  nomeEscala: string;
+  horario: HorarioTrabalhoColab;
+  observacao?: string;
+  criadoEm?: string;
+}
+
+export interface EscalaCatalogoBasica {
+  id: string;
+  nome: string;
+  tipo?: string;
+  horario: HorarioTrabalhoColab;
+}
+
 export interface FeriadoFixo {
   id: string;
   dia: number; // 1 a 31
@@ -203,6 +220,186 @@ export function calcularMinutosNoturnos(inicioStr: string, fimStr: string): numb
   return minutosNoturnos;
 }
 
+export function ordenarVigenciasEscala(
+  vigencias?: VigenciaEscalaColab[]
+): VigenciaEscalaColab[] {
+  if (!Array.isArray(vigencias) || vigencias.length === 0) return [];
+  return [...vigencias]
+    .filter((v) => v && v.dataInicio && parseDataParaUtcMs(v.dataInicio) !== null)
+    .sort((a, b) => {
+      const msA = parseDataParaUtcMs(a.dataInicio) || 0;
+      const msB = parseDataParaUtcMs(b.dataInicio) || 0;
+      if (msA !== msB) return msA - msB;
+      return String(a.criadoEm || "").localeCompare(String(b.criadoEm || ""));
+    });
+}
+
+export function resolverHorarioParaData(params: {
+  dataStr?: string; // "DD/MM/YYYY"
+  horarioPadrao?: HorarioTrabalhoColab;
+  escalaIdPadrao?: string;
+  historicoEscalas?: VigenciaEscalaColab[];
+  escalasCatalogo?: EscalaCatalogoBasica[];
+}): {
+  horario?: HorarioTrabalhoColab;
+  escalaId?: string;
+  nomeEscala?: string;
+  vigenciaAplicada?: VigenciaEscalaColab;
+} {
+  const {
+    dataStr,
+    horarioPadrao,
+    escalaIdPadrao,
+    historicoEscalas,
+    escalasCatalogo,
+  } = params;
+
+  const ordenadas = ordenarVigenciasEscala(historicoEscalas);
+  const escalaPadraoCat = escalaIdPadrao
+    ? escalasCatalogo?.find((e) => e.id === escalaIdPadrao)
+    : undefined;
+
+  if (ordenadas.length === 0) {
+    return {
+      horario: escalaPadraoCat?.horario || horarioPadrao,
+      escalaId: escalaIdPadrao,
+      nomeEscala: escalaPadraoCat?.nome,
+      vigenciaAplicada: undefined,
+    };
+  }
+
+  let dataAlvoMs = dataStr ? parseDataParaUtcMs(dataStr) : null;
+  if (dataAlvoMs === null) {
+    const hoje = new Date();
+    dataAlvoMs = Date.UTC(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+  }
+
+  let escolhida: VigenciaEscalaColab | undefined;
+  for (const vig of ordenadas) {
+    const vigMs = parseDataParaUtcMs(vig.dataInicio);
+    if (vigMs !== null && vigMs <= dataAlvoMs) {
+      escolhida = vig;
+    }
+  }
+
+  if (!escolhida) {
+    // Data anterior à primeira vigência registrada: usa o padrão anterior se disponível
+    return {
+      horario: horarioPadrao || escalaPadraoCat?.horario || ordenadas[0]?.horario,
+      escalaId: escalaIdPadrao,
+      nomeEscala: escalaPadraoCat?.nome,
+      vigenciaAplicada: undefined,
+    };
+  }
+
+  const escalaVigCat = escolhida.escalaId
+    ? escalasCatalogo?.find((e) => e.id === escolhida!.escalaId)
+    : undefined;
+
+  return {
+    horario: escolhida.horario || escalaVigCat?.horario || horarioPadrao,
+    escalaId: escolhida.escalaId,
+    nomeEscala: escolhida.nomeEscala || escalaVigCat?.nome || "Personalizada",
+    vigenciaAplicada: escolhida,
+  };
+}
+
+export interface ResumoEscalaPeriodoMes {
+  escalaId?: string;
+  nomeEscala: string;
+  horario: HorarioTrabalhoColab;
+  dataInicioEfetiva: string; // "DD/MM/YYYY" dentro ou antes do mês
+  inicioNoMes: boolean; // true se a vigência começou exatamente durante este mês
+  diaInicioNoMes?: number;
+}
+
+export function obterResumoEscalasNoMes(params: {
+  mes: number;
+  ano: number;
+  horarioPadrao?: HorarioTrabalhoColab;
+  escalaIdPadrao?: string;
+  historicoEscalas?: VigenciaEscalaColab[];
+  escalasCatalogo?: EscalaCatalogoBasica[];
+}): ResumoEscalaPeriodoMes[] {
+  const {
+    mes,
+    ano,
+    horarioPadrao,
+    escalaIdPadrao,
+    historicoEscalas,
+    escalasCatalogo,
+  } = params;
+
+  const inicioMesMs = Date.UTC(ano, mes - 1, 1);
+  const totalDias = new Date(ano, mes, 0).getDate();
+  const fimMesMs = Date.UTC(ano, mes - 1, totalDias);
+  const primeiroDiaStr = `01/${String(mes).padStart(2, "0")}/${ano}`;
+
+  const ordenadas = ordenarVigenciasEscala(historicoEscalas);
+  if (ordenadas.length === 0) {
+    const res = resolverHorarioParaData({
+      dataStr: primeiroDiaStr,
+      horarioPadrao,
+      escalaIdPadrao,
+      escalasCatalogo,
+    });
+    if (!res.horario) return [];
+    return [
+      {
+        escalaId: res.escalaId,
+        nomeEscala: res.nomeEscala || "Escala Padrão",
+        horario: res.horario,
+        dataInicioEfetiva: primeiroDiaStr,
+        inicioNoMes: false,
+      },
+    ];
+  }
+
+  const lista: ResumoEscalaPeriodoMes[] = [];
+  const inicialNoMes = resolverHorarioParaData({
+    dataStr: primeiroDiaStr,
+    horarioPadrao,
+    escalaIdPadrao,
+    historicoEscalas: ordenadas,
+    escalasCatalogo,
+  });
+
+  if (inicialNoMes.horario) {
+    const inicioVigMs = inicialNoMes.vigenciaAplicada
+      ? parseDataParaUtcMs(inicialNoMes.vigenciaAplicada.dataInicio)
+      : null;
+    const comecaDia1 =
+      inicioVigMs !== null && inicioVigMs === inicioMesMs;
+    lista.push({
+      escalaId: inicialNoMes.escalaId,
+      nomeEscala: inicialNoMes.nomeEscala || "Escala Anterior",
+      horario: inicialNoMes.horario,
+      dataInicioEfetiva: inicialNoMes.vigenciaAplicada?.dataInicio || primeiroDiaStr,
+      inicioNoMes: comecaDia1,
+      diaInicioNoMes: comecaDia1 ? 1 : undefined,
+    });
+  }
+
+  ordenadas.forEach((vig) => {
+    const vigMs = parseDataParaUtcMs(vig.dataInicio);
+    if (vigMs === null) return;
+    if (vigMs > inicioMesMs && vigMs <= fimMesMs) {
+      const cat = vig.escalaId ? escalasCatalogo?.find((e) => e.id === vig.escalaId) : undefined;
+      const dt = new Date(vigMs);
+      lista.push({
+        escalaId: vig.escalaId,
+        nomeEscala: vig.nomeEscala || cat?.nome || "Personalizada",
+        horario: vig.horario || cat?.horario || (horarioPadrao as HorarioTrabalhoColab),
+        dataInicioEfetiva: normalizarDataParaDDMMYYYY(vig.dataInicio),
+        inicioNoMes: true,
+        diaInicioNoMes: dt.getUTCDate(),
+      });
+    }
+  });
+
+  return lista;
+}
+
 // Realiza a apuração diária e mensal completa segundo as regras A&C do WhatsApp
 export function calcularFechamentoMensal(
   dias: BatidaDia[],
@@ -216,6 +413,8 @@ export function calcularFechamentoMensal(
     saldoAnteriorBancoMinutos?: number;
     jornadaDiariaMinutos?: number;
     horarioNominal?: HorarioTrabalhoColab;
+    historicoEscalas?: VigenciaEscalaColab[];
+    escalasCatalogo?: EscalaCatalogoBasica[];
   }
 ): ResumoMensalFechamento {
   let totalTrabalhadas = 0;
@@ -277,10 +476,29 @@ export function calcularFechamentoMensal(
       d.entrada1 || d.saida1 || d.entrada2 || d.saida2 || d.entrada3 || d.saida3
     );
 
+    const dataDiaNormalizada =
+      d.dataStr ||
+      `${String(d.dia).padStart(2, "0")}/${String(mesNumero).padStart(2, "0")}/${anoNumero}`;
+    const horarioDoDia =
+      resolverHorarioParaData({
+        dataStr: dataDiaNormalizada,
+        horarioPadrao: dadosGerais.horarioNominal,
+        historicoEscalas: dadosGerais.historicoEscalas,
+        escalasCatalogo: dadosGerais.escalasCatalogo,
+      }).horario || dadosGerais.horarioNominal;
+
+    const cfgDia = horarioDoDia?.diferenciarPorDia
+      ? horarioDoDia.diasSemanaConfig?.[d.diaSemana]
+      : null;
+
     const obsLower = (d.observacao || "").toLowerCase();
     const ehFerias = obsLower.includes("férias") || obsLower.includes("ferias");
     const ehAtestado = !ehFerias && (obsLower.includes("atestado") || obsLower.includes("médico"));
-    const ehFolgaOuDSR = obsLower.includes("folga") || obsLower.includes("dsr") || d.diaSemana === "Dom";
+    const ehFolgaOuDSR =
+      obsLower.includes("folga") ||
+      obsLower.includes("dsr") ||
+      d.diaSemana === "Dom" ||
+      Boolean(cfgDia && !cfgDia.ativo);
 
     if (ehFerias) {
       diasFerias++;
@@ -312,10 +530,8 @@ export function calcularFechamentoMensal(
     if (tempoTrabalhado > 0) diasTrabalhados++;
 
     // 5. Determinar jornada nominal do dia (Feriados e dias futuros sem batidas completas têm jornada nominal = 0)
+    // Considera a escala vigente na data específica do dia (suporta mudança de escala no meio do mês)
     let jornadaNominal = 0;
-    const cfgDia = dadosGerais.horarioNominal?.diferenciarPorDia
-      ? dadosGerais.horarioNominal.diasSemanaConfig?.[d.diaSemana]
-      : null;
 
     if (!d.ehFeriado && !ehAtestado && !(ehDiaFuturoOuHoje && tempoTrabalhado === 0 && !obsLower.includes("falta"))) {
       if (cfgDia) {
@@ -329,12 +545,12 @@ export function calcularFechamentoMensal(
           jornadaNominal = 0;
         }
       } else if (d.diaSemana !== "Sáb" && d.diaSemana !== "Dom" && !ehFolgaOuDSR) {
-        if (dadosGerais.jornadaDiariaMinutos) {
-          jornadaNominal = dadosGerais.jornadaDiariaMinutos;
-        } else if (dadosGerais.horarioNominal?.entrada && dadosGerais.horarioNominal?.saida) {
-          const manha = calcularDuracaoMinutos(dadosGerais.horarioNominal.entrada, dadosGerais.horarioNominal.almocoSaida || "12:00");
-          const tarde = calcularDuracaoMinutos(dadosGerais.horarioNominal.almocoRetorno || "13:00", dadosGerais.horarioNominal.saida);
+        if (horarioDoDia?.entrada && horarioDoDia?.saida) {
+          const manha = calcularDuracaoMinutos(horarioDoDia.entrada, horarioDoDia.almocoSaida || "12:00");
+          const tarde = calcularDuracaoMinutos(horarioDoDia.almocoRetorno || "13:00", horarioDoDia.saida);
           jornadaNominal = manha + tarde;
+        } else if (dadosGerais.jornadaDiariaMinutos) {
+          jornadaNominal = dadosGerais.jornadaDiariaMinutos;
         } else {
           jornadaNominal = criterios.jornadaPadraoMinutos; // Ex: 480 min (8h)
         }
@@ -800,7 +1016,9 @@ export interface ColaboradorCalculoSaldo {
   salarioBase?: number;
   saldoAnteriorBancoMinutos: number;
   dataInicioSaldo?: string;
+  escalaId?: string;
   horarioTrabalho?: HorarioTrabalhoColab;
+  historicoEscalas?: VigenciaEscalaColab[];
   historicoBancoFechamentos?: Record<string, BancoFechamentoRegistroCalculo>;
 }
 
@@ -880,6 +1098,7 @@ export function calcularSaldoAnteriorAutomaticoParaMes(params: {
   comprovantes: any[];
   solicitacoes: any[];
   horarioNominal?: HorarioTrabalhoColab;
+  escalasCatalogo?: EscalaCatalogoBasica[];
   fechamentosSalvos?: Array<{ fechamento: ResumoMensalFechamento }>;
 }): number {
   const {
@@ -889,6 +1108,7 @@ export function calcularSaldoAnteriorAutomaticoParaMes(params: {
     comprovantes,
     solicitacoes,
     horarioNominal,
+    escalasCatalogo,
     fechamentosSalvos,
   } = params;
 
@@ -975,6 +1195,8 @@ export function calcularSaldoAnteriorAutomaticoParaMes(params: {
       salarioBase: colaborador.salarioBase,
       saldoAnteriorBancoMinutos: saldoCorrente,
       horarioNominal: horarioNominal || colaborador.horarioTrabalho,
+      historicoEscalas: colaborador.historicoEscalas,
+      escalasCatalogo,
     });
 
     saldoCorrente = resumoMes.saldoAcumuladoFinalMinutos;

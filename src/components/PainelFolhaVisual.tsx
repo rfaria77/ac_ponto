@@ -22,11 +22,14 @@ import {
   Stethoscope,
   FileCheck2,
   Palmtree,
+  CalendarClock,
 } from "lucide-react";
 import {
   BatidaDia,
   CriteriosApuracao,
+  EscalaCatalogoBasica,
   ResumoMensalFechamento,
+  VigenciaEscalaColab,
   calcularFechamentoMensal,
   calcularSaldoAnteriorAutomaticoParaMes,
   gerarDiasMes,
@@ -38,6 +41,8 @@ import {
   mapearCampoParaTipoBatida,
   normalizarHoraEntrada,
   normalizarDataParaDDMMYYYY,
+  obterResumoEscalasNoMes,
+  resolverHorarioParaData,
 } from "../lib/calculosPonto";
 import { db, cleanForFirestore } from "../lib/firebaseClient";
 import { collection, doc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
@@ -51,8 +56,10 @@ export interface ColaboradorVisual {
   salarioBase: number;
   saldoAnteriorBancoMinutos: number;
   dataInicioSaldo?: string;
+  escalaId?: string;
   fotoCadastro?: string;
   horarioTrabalho?: any;
+  historicoEscalas?: VigenciaEscalaColab[];
   historicoBancoFechamentos?: Record<string, any>;
 }
 
@@ -60,12 +67,14 @@ interface PainelFolhaVisualProps {
   colaboradores: ColaboradorVisual[];
   colaboradorSelecionadoId?: string;
   criterios: CriteriosApuracao;
+  escalas?: EscalaCatalogoBasica[];
   comprovantes: any[];
   solicitacoes: any[];
   userRole?: "admin" | "funcionario" | "escolha";
   resolverHorarioColab?: (colab: ColaboradorVisual) => any;
   onShowToast?: (tipo: "sucesso" | "erro" | "aviso", titulo: string, msg: string, acao?: { rotulo: string; onClick: () => void }) => void;
   onAbrirModalFerias?: (colaboradorId: string) => void;
+  onAbrirModalAlterarEscala?: (colaboradorId: string) => void;
   onVoltar?: () => void;
 }
 
@@ -73,12 +82,14 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
   colaboradores,
   colaboradorSelecionadoId: colabIdProp,
   criterios,
+  escalas,
   comprovantes,
   solicitacoes,
   userRole,
   resolverHorarioColab,
   onShowToast,
   onAbrirModalFerias,
+  onAbrirModalAlterarEscala,
   onVoltar,
 }) => {
   // Colaborador Selecionado
@@ -216,6 +227,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       comprovantes,
       solicitacoes,
       horarioNominal: horarioResolvido,
+      escalasCatalogo: escalas,
     });
 
     return calcularFechamentoMensal(diasFolha, criterios, {
@@ -226,8 +238,25 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       salarioBase: colaboradorAtual.salarioBase,
       saldoAnteriorBancoMinutos: saldoAnteriorAuto,
       horarioNominal: horarioResolvido,
+      historicoEscalas: colaboradorAtual.historicoEscalas,
+      escalasCatalogo: escalas,
     });
-  }, [diasFolha, colaboradorAtual, mes, ano, criterios, comprovantes, solicitacoes, resolverHorarioColab]);
+  }, [diasFolha, colaboradorAtual, mes, ano, criterios, escalas, comprovantes, solicitacoes, resolverHorarioColab]);
+
+  const escalasAtivasNoMes = useMemo(() => {
+    if (!colaboradorAtual) return [];
+    const horarioPadrao = resolverHorarioColab
+      ? resolverHorarioColab(colaboradorAtual)
+      : colaboradorAtual.horarioTrabalho;
+    return obterResumoEscalasNoMes({
+      mes,
+      ano,
+      horarioPadrao,
+      escalaIdPadrao: colaboradorAtual.escalaId,
+      historicoEscalas: colaboradorAtual.historicoEscalas,
+      escalasCatalogo: escalas,
+    });
+  }, [colaboradorAtual, mes, ano, escalas, resolverHorarioColab]);
 
   // Zerar todas as batidas da folha do mês atual
   const handleZerarBatidasMes = async () => {
@@ -946,6 +975,18 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                 </button>
               )}
 
+              {onAbrirModalAlterarEscala && colaboradorAtual && (
+                <button
+                  type="button"
+                  onClick={() => onAbrirModalAlterarEscala(colaboradorAtual.id)}
+                  className="px-3 py-2 rounded-xl bg-amber-600/20 hover:bg-amber-600 text-amber-300 hover:text-white border border-amber-500/30 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  title="Alterar escala deste colaborador a partir de uma data específica"
+                >
+                  <CalendarClock className="w-3.5 h-3.5" />
+                  <span>Mudar Escala</span>
+                </button>
+              )}
+
               {/* Botão Zerar Folha */}
               <button
                 type="button"
@@ -1059,6 +1100,18 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                   <span className="text-sky-800 font-bold">
                     {resumoMes.diasFerias} {resumoMes.diasFerias === 1 ? "dia" : "dias"} (Não computado)
                   </span>
+                </span>
+              )}
+              {escalasAtivasNoMes.length > 1 && (
+                <span className="px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 font-bold">
+                  Escalas no mês:{" "}
+                  {escalasAtivasNoMes
+                    .map((escItem, idx) =>
+                      idx === 0
+                        ? escItem.nomeEscala
+                        : `${escItem.nomeEscala} (a partir de ${escItem.dataInicioEfetiva})`
+                    )
+                    .join(" → ")}
                 </span>
               )}
             </div>
@@ -1405,6 +1458,23 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                   </h3>
                   <p className="text-xs text-slate-400">
                     Colaborador: {colaboradorAtual?.nome}
+                    {(() => {
+                      if (!colaboradorAtual) return null;
+                      const dataDia = `${String(diaEditando.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
+                      const res = resolverHorarioParaData({
+                        dataStr: dataDia,
+                        horarioPadrao: colaboradorAtual.horarioTrabalho,
+                        escalaIdPadrao: colaboradorAtual.escalaId,
+                        historicoEscalas: colaboradorAtual.historicoEscalas,
+                        escalasCatalogo: escalas,
+                      });
+                      if (!res.horario) return null;
+                      return (
+                        <span className="block text-[11px] text-emerald-300 mt-0.5">
+                          Escala vigente neste dia: {res.nomeEscala || "Padrão"} ({res.horario.entrada}–{res.horario.saida})
+                        </span>
+                      );
+                    })()}
                   </p>
                 </div>
               </div>

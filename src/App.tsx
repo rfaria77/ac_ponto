@@ -93,6 +93,7 @@ import { PWAInstallModal } from "./components/PWAInstallModal";
 import { PainelNotificacoesTurno } from "./components/PainelNotificacoesTurno";
 import { PainelFolhaVisual } from "./components/PainelFolhaVisual";
 import { ModalProgramarFerias } from "./components/ModalProgramarFerias";
+import { ModalAlterarEscalaComData } from "./components/ModalAlterarEscalaComData";
 import {
   RelatorioFechamentoMensal,
   BancoFechamentoRegistro,
@@ -156,6 +157,10 @@ import {
   HorarioTrabalhoColab,
   HorarioDiaSemana,
   DiasSemanaChave,
+  VigenciaEscalaColab,
+  ordenarVigenciasEscala,
+  resolverHorarioParaData,
+  obterResumoEscalasNoMes,
 } from "./lib/calculosPonto";
 
 export const DIAS_SEMANA_ORDEM: { chave: DiasSemanaChave; rotulo: string; rotuloCurto: string }[] = [
@@ -300,6 +305,7 @@ interface Colaborador {
   primeiroAcesso?: boolean; // True se precisar alterar senha no primeiro acesso
   escalaId?: string; // ID da EscalaTrabalho vinculada
   horarioTrabalho: HorarioTrabalhoColab;
+  historicoEscalas?: VigenciaEscalaColab[];
   historicoBancoFechamentos?: Record<string, BancoFechamentoRegistro>;
 }
 
@@ -355,6 +361,9 @@ export function normalizarColaborador(raw: any): Colaborador {
           diasSemanaConfig: raw.horarioTrabalho.diasSemanaConfig,
         }
       : padraoHorario,
+    historicoEscalas: Array.isArray(raw?.historicoEscalas)
+      ? ordenarVigenciasEscala(raw.historicoEscalas)
+      : undefined,
     historicoBancoFechamentos:
       raw?.historicoBancoFechamentos && typeof raw.historicoBancoFechamentos === "object"
         ? raw.historicoBancoFechamentos
@@ -422,7 +431,8 @@ export function normalizarEscala(raw: any): EscalaTrabalho {
 
 export function resolverEscalaEHorarioColaborador(
   colab: Colaborador | undefined,
-  escalasList: EscalaTrabalho[]
+  escalasList: EscalaTrabalho[],
+  dataStr?: string
 ): {
   escala: EscalaTrabalho | undefined;
   nomeEscala: string;
@@ -448,6 +458,30 @@ export function resolverEscalaEHorarioColaborador(
     };
   }
 
+  const hoje = new Date();
+  const dataRef =
+    dataStr ||
+    `${String(hoje.getDate()).padStart(2, "0")}/${String(hoje.getMonth() + 1).padStart(2, "0")}/${hoje.getFullYear()}`;
+
+  if (colab.historicoEscalas && colab.historicoEscalas.length > 0) {
+    const res = resolverHorarioParaData({
+      dataStr: dataRef,
+      horarioPadrao: colab.horarioTrabalho,
+      escalaIdPadrao: colab.escalaId,
+      historicoEscalas: colab.historicoEscalas,
+      escalasCatalogo: escalasList,
+    });
+    const escalaHist = res.escalaId
+      ? escalasList.find((e) => e.id === res.escalaId)
+      : undefined;
+    return {
+      escala: escalaHist,
+      nomeEscala: res.nomeEscala || escalaHist?.nome || "Escala Individual",
+      tipoEscala: escalaHist?.tipo || "5x2",
+      horario: res.horario || colab.horarioTrabalho || padrao,
+    };
+  }
+
   const escalaEncontrada = escalasList.find((e) => e.id === colab.escalaId);
   const horarioResolvido = escalaEncontrada?.horario || colab.horarioTrabalho || padrao;
   const nomeEscalaResolvido = escalaEncontrada?.nome || "Escala Individual";
@@ -459,6 +493,17 @@ export function resolverEscalaEHorarioColaborador(
     tipoEscala: tipoEscalaResolvido,
     horario: horarioResolvido,
   };
+}
+
+function obterHojeIsoLocal(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function converterIsoParaBR(iso: string): string {
+  if (!iso || !iso.includes("-")) return normalizarDataParaDDMMYYYY(iso);
+  const [a, m, d] = iso.split("-");
+  return `${d.padStart(2, "0")}/${m.padStart(2, "0")}/${a}`;
 }
 
 const COLABORADORES_INICIAIS: Colaborador[] = [
@@ -875,9 +920,17 @@ export default function App() {
   const [escalaParaVincular, setEscalaParaVincular] = useState<EscalaTrabalho | null>(null);
   const [colaboradoresSelecionadosParaEscala, setColaboradoresSelecionadosParaEscala] = useState<string[]>([]);
   const [filtroVincularColabs, setFiltroVincularColabs] = useState<string>("");
+  const [modalVincularDataInicio, setModalVincularDataInicio] = useState<string>(() => obterHojeIsoLocal());
 
-  // No Form do Colaborador: Escala Vinculada
+  // Modal Alterar Escala com Data de Vigência
+  const [modalAlterarEscalaAberta, setModalAlterarEscalaAberta] = useState<boolean>(false);
+  const [alterarEscalaColabsIniciaisIds, setAlterarEscalaColabsIniciaisIds] = useState<string[]>([]);
+  const [alterarEscalaInicialId, setAlterarEscalaInicialId] = useState<string | undefined>(undefined);
+
+  // No Form do Colaborador: Escala Vinculada e Vigência
   const [formEscalaVinculadaId, setFormEscalaVinculadaId] = useState<string>("ESC_001");
+  const [formColabAplicarPorData, setFormColabAplicarPorData] = useState<boolean>(true);
+  const [formColabDataVigenciaEscala, setFormColabDataVigenciaEscala] = useState<string>(() => obterHojeIsoLocal());
 
   // Portal do Funcionário (Bater Ponto)
   const [portalColaboradorId, setPortalColaboradorId] = useState<string>("");
@@ -1117,6 +1170,7 @@ export default function App() {
       comprovantes,
       solicitacoes,
       horarioNominal: horarioResolvido,
+      escalasCatalogo: escalas,
       fechamentosSalvos,
     });
 
@@ -1129,6 +1183,8 @@ export default function App() {
       salarioBase: colab.salarioBase,
       saldoAnteriorBancoMinutos: saldoAnteriorAuto,
       horarioNominal: horarioResolvido,
+      historicoEscalas: colab.historicoEscalas,
+      escalasCatalogo: escalas,
     });
 
     // Só atualiza se houver mudança real (evita loop infinito se a referência mudar mas os dados não)
@@ -1435,11 +1491,20 @@ export default function App() {
 
       if (formEscalaAtualizarColabs) {
         const colabsAtualizados = colaboradores.map((c) => {
+          const histAtualizado = c.historicoEscalas?.map((v) =>
+            v.escalaId === escalaEditando.id
+              ? { ...v, nomeEscala: formEscalaNome.trim(), horario: horarioObj }
+              : v
+          );
           if (c.escalaId === escalaEditando.id) {
             return {
               ...c,
               horarioTrabalho: horarioObj,
+              ...(histAtualizado ? { historicoEscalas: histAtualizado } : {}),
             };
+          }
+          if (histAtualizado && c.historicoEscalas?.some((v) => v.escalaId === escalaEditando.id)) {
+            return { ...c, historicoEscalas: histAtualizado };
           }
           return c;
         });
@@ -1447,12 +1512,18 @@ export default function App() {
         localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(colabsAtualizados));
 
         colabsAtualizados.forEach((c) => {
-          if (c.escalaId === escalaEditando.id) {
+          if (
+            c.escalaId === escalaEditando.id ||
+            c.historicoEscalas?.some((v) => v.escalaId === escalaEditando.id)
+          ) {
             setDoc(doc(db, "colaboradores", c.id), cleanForFirestore(c)).catch(() => {});
             fetch(`/api/colaboradores/${c.id}`, {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ horarioTrabalho: horarioObj }),
+              body: JSON.stringify({
+                horarioTrabalho: c.horarioTrabalho,
+                historicoEscalas: c.historicoEscalas,
+              }),
             }).catch(() => {});
           }
         });
@@ -1543,11 +1614,235 @@ export default function App() {
     showToast("sucesso", "Escala Removida", `A escala "${nome}" foi excluída.`);
   };
 
+  const construirHistoricoComNovaVigencia = (
+    colab: Colaborador,
+    novaVigencia: {
+      dataInicioBR: string;
+      escalaId?: string;
+      nomeEscala: string;
+      horario: HorarioTrabalhoColab;
+      observacao?: string;
+    }
+  ): {
+    historicoAtualizado: VigenciaEscalaColab[];
+    escalaIdHoje?: string;
+    horarioHoje: HorarioTrabalhoColab;
+  } => {
+    const dataNorm = normalizarDataParaDDMMYYYY(novaVigencia.dataInicioBR);
+    const historicoBase = ordenarVigenciasEscala(colab.historicoEscalas);
+    const escalaAnteriorObj = escalas.find((e) => e.id === colab.escalaId);
+
+    const baseGarantida: VigenciaEscalaColab[] =
+      historicoBase.length > 0
+        ? [...historicoBase]
+        : [
+            {
+              id: `VIG_BASE_${colab.id}`,
+              dataInicio: "01/01/2020",
+              escalaId: colab.escalaId,
+              nomeEscala: escalaAnteriorObj?.nome || "Escala Anterior",
+              horario: { ...(escalaAnteriorObj?.horario || colab.horarioTrabalho) },
+              observacao: "Escala inicial cadastrada",
+              criadoEm: "2020-01-01T00:00:00.000Z",
+            },
+          ];
+
+    const semMesmaData = baseGarantida.filter(
+      (v) => normalizarDataParaDDMMYYYY(v.dataInicio) !== dataNorm
+    );
+
+    const registroNovo: VigenciaEscalaColab = {
+      id: `VIG_${colab.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      dataInicio: dataNorm,
+      escalaId: novaVigencia.escalaId,
+      nomeEscala: novaVigencia.nomeEscala,
+      horario: { ...novaVigencia.horario },
+      observacao: novaVigencia.observacao,
+      criadoEm: new Date().toISOString(),
+    };
+
+    const historicoAtualizado = ordenarVigenciasEscala([...semMesmaData, registroNovo]);
+    const hoje = new Date();
+    const hojeBR = `${String(hoje.getDate()).padStart(2, "0")}/${String(hoje.getMonth() + 1).padStart(2, "0")}/${hoje.getFullYear()}`;
+    const ativoHoje = resolverHorarioParaData({
+      dataStr: hojeBR,
+      horarioPadrao: colab.horarioTrabalho,
+      escalaIdPadrao: colab.escalaId,
+      historicoEscalas: historicoAtualizado,
+      escalasCatalogo: escalas,
+    });
+
+    return {
+      historicoAtualizado,
+      escalaIdHoje: ativoHoje.escalaId,
+      horarioHoje: ativoHoje.horario || novaVigencia.horario,
+    };
+  };
+
+  const handleAbrirModalAlterarEscala = (colabIds?: string[], escalaPrefId?: string) => {
+    const listaIds =
+      colabIds && colabIds.length > 0
+        ? colabIds
+        : colaboradorSelecionadoId
+        ? [colaboradorSelecionadoId]
+        : colaboradores[0]?.id
+        ? [colaboradores[0].id]
+        : [];
+    setAlterarEscalaColabsIniciaisIds(listaIds);
+    setAlterarEscalaInicialId(escalaPrefId);
+    setModalAlterarEscalaAberta(true);
+  };
+
+  const aplicarMudancaEscalaComData = async (dados: {
+    colaboradorIds: string[];
+    dataInicioBR: string;
+    escalaId?: string;
+    nomeEscala: string;
+    horario: HorarioTrabalhoColab;
+    observacao?: string;
+  }) => {
+    const alvosSet = new Set(dados.colaboradorIds);
+    const colabsAtualizados = colaboradores.map((c) => {
+      if (!alvosSet.has(c.id)) return c;
+      const { historicoAtualizado, escalaIdHoje, horarioHoje } = construirHistoricoComNovaVigencia(
+        c,
+        dados
+      );
+      return {
+        ...c,
+        escalaId: escalaIdHoje,
+        horarioTrabalho: horarioHoje,
+        historicoEscalas: historicoAtualizado,
+      };
+    });
+
+    setColaboradores(colabsAtualizados);
+    localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(colabsAtualizados));
+
+    colabsAtualizados.forEach((c) => {
+      if (!alvosSet.has(c.id)) return;
+      setDoc(doc(db, "colaboradores", c.id), cleanForFirestore(c)).catch(() => {});
+      fetch(`/api/colaboradores/${c.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          escalaId: c.escalaId,
+          horarioTrabalho: c.horarioTrabalho,
+          historicoEscalas: c.historicoEscalas,
+        }),
+      }).catch(() => {});
+    });
+
+    if (fechamentoAtual && fechamentoAtual.colaboradorId && alvosSet.has(fechamentoAtual.colaboradorId)) {
+      const colabMod = colabsAtualizados.find((c) => c.id === fechamentoAtual.colaboradorId);
+      if (colabMod) {
+        const saldoRecalc = calcularSaldoAnteriorAutomaticoParaMes({
+          colaborador: colabMod,
+          mesAnoAlvo: fechamentoAtual.mesAno,
+          criterios,
+          comprovantes,
+          solicitacoes,
+          horarioNominal: colabMod.horarioTrabalho,
+          escalasCatalogo: escalas,
+          fechamentosSalvos,
+        });
+        const recal = calcularFechamentoMensal(fechamentoAtual.dias, criterios, {
+          colaboradorNome: colabMod.nome,
+          colaboradorCargo: colabMod.cargo,
+          colaboradorId: colabMod.id,
+          mesAno: fechamentoAtual.mesAno,
+          salarioBase: colabMod.salarioBase,
+          saldoAnteriorBancoMinutos: saldoRecalc,
+          horarioNominal: colabMod.horarioTrabalho,
+          historicoEscalas: colabMod.historicoEscalas,
+          escalasCatalogo: escalas,
+        });
+        setFechamentoAtual(recal);
+      }
+    }
+
+    showToast(
+      "sucesso",
+      "Escala Atualizada com Data de Vigência!",
+      `${dados.colaboradorIds.length} colaborador(es) passam a seguir "${dados.nomeEscala}" a partir de ${dados.dataInicioBR}.`
+    );
+  };
+
+  const handleExcluirVigenciaEscala = async (colaboradorId: string, vigenciaId: string) => {
+    const hoje = new Date();
+    const hojeBR = `${String(hoje.getDate()).padStart(2, "0")}/${String(hoje.getMonth() + 1).padStart(2, "0")}/${hoje.getFullYear()}`;
+
+    const colabsAtualizados = colaboradores.map((c) => {
+      if (c.id !== colaboradorId) return c;
+      const restante = ordenarVigenciasEscala(
+        (c.historicoEscalas || []).filter((v) => v.id !== vigenciaId)
+      );
+      const ativoHoje = resolverHorarioParaData({
+        dataStr: hojeBR,
+        horarioPadrao: c.horarioTrabalho,
+        escalaIdPadrao: c.escalaId,
+        historicoEscalas: restante,
+        escalasCatalogo: escalas,
+      });
+      return {
+        ...c,
+        escalaId: ativoHoje.escalaId,
+        horarioTrabalho: ativoHoje.horario || c.horarioTrabalho,
+        historicoEscalas: restante,
+      };
+    });
+
+    setColaboradores(colabsAtualizados);
+    localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(colabsAtualizados));
+
+    const alvo = colabsAtualizados.find((c) => c.id === colaboradorId);
+    if (alvo) {
+      setDoc(doc(db, "colaboradores", alvo.id), cleanForFirestore(alvo)).catch(() => {});
+      fetch(`/api/colaboradores/${alvo.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          escalaId: alvo.escalaId,
+          horarioTrabalho: alvo.horarioTrabalho,
+          historicoEscalas: alvo.historicoEscalas,
+        }),
+      }).catch(() => {});
+
+      if (fechamentoAtual && fechamentoAtual.colaboradorId === alvo.id) {
+        const saldoRecalc = calcularSaldoAnteriorAutomaticoParaMes({
+          colaborador: alvo,
+          mesAnoAlvo: fechamentoAtual.mesAno,
+          criterios,
+          comprovantes,
+          solicitacoes,
+          horarioNominal: alvo.horarioTrabalho,
+          escalasCatalogo: escalas,
+          fechamentosSalvos,
+        });
+        const recal = calcularFechamentoMensal(fechamentoAtual.dias, criterios, {
+          colaboradorNome: alvo.nome,
+          colaboradorCargo: alvo.cargo,
+          colaboradorId: alvo.id,
+          mesAno: fechamentoAtual.mesAno,
+          salarioBase: alvo.salarioBase,
+          saldoAnteriorBancoMinutos: saldoRecalc,
+          horarioNominal: alvo.horarioTrabalho,
+          historicoEscalas: alvo.historicoEscalas,
+          escalasCatalogo: escalas,
+        });
+        setFechamentoAtual(recal);
+      }
+    }
+
+    showToast("aviso", "Vigência Removida", "Alteração de escala removida do histórico.");
+  };
+
   const handleAbrirVincularColaboradores = (escala: EscalaTrabalho) => {
     setEscalaParaVincular(escala);
     const ids = colaboradores.filter((c) => c.escalaId === escala.id).map((c) => c.id);
     setColaboradoresSelecionadosParaEscala(ids);
     setFiltroVincularColabs("");
+    setModalVincularDataInicio(obterHojeIsoLocal());
     setModalVincularAberta(true);
   };
 
@@ -1559,14 +1854,26 @@ export default function App() {
 
   const handleSalvarVinculoColaboradores = () => {
     if (!escalaParaVincular) return;
+    const dataInicioBR = converterIsoParaBR(modalVincularDataInicio || obterHojeIsoLocal());
 
     const colabsAtualizados = colaboradores.map((c) => {
       const estaMarcado = colaboradoresSelecionadosParaEscala.includes(c.id);
       if (estaMarcado) {
+        const { historicoAtualizado, escalaIdHoje, horarioHoje } = construirHistoricoComNovaVigencia(
+          c,
+          {
+            dataInicioBR,
+            escalaId: escalaParaVincular.id,
+            nomeEscala: escalaParaVincular.nome,
+            horario: { ...escalaParaVincular.horario },
+            observacao: "Vínculo em lote",
+          }
+        );
         return {
           ...c,
-          escalaId: escalaParaVincular.id,
-          horarioTrabalho: { ...escalaParaVincular.horario },
+          escalaId: escalaIdHoje,
+          horarioTrabalho: horarioHoje,
+          historicoEscalas: historicoAtualizado,
         };
       } else if (c.escalaId === escalaParaVincular.id) {
         return {
@@ -1588,6 +1895,7 @@ export default function App() {
         body: JSON.stringify({
           escalaId: c.escalaId,
           horarioTrabalho: c.horarioTrabalho,
+          historicoEscalas: c.historicoEscalas,
         }),
       }).catch(() => {});
     });
@@ -1596,45 +1904,13 @@ export default function App() {
     showToast(
       "sucesso",
       "Escala Vinculada com Sucesso!",
-      `${colaboradoresSelecionadosParaEscala.length} colaborador(es) vinculado(s) à escala "${escalaParaVincular.nome}".`
+      `${colaboradoresSelecionadosParaEscala.length} colaborador(es) vinculado(s) à escala "${escalaParaVincular.nome}" a partir de ${dataInicioBR}.`
     );
   };
 
-  // Vínculo rápido de escala diretamente do card do colaborador
+  // Vínculo rápido de escala diretamente do card do colaborador -> abre escolha da data de vigência
   const handleVincularEscalaRapido = (colaboradorId: string, novaEscalaId: string) => {
-    const esc = escalas.find((e) => e.id === novaEscalaId);
-    const colabsAtualizados = colaboradores.map((c) => {
-      if (c.id === colaboradorId) {
-        return {
-          ...c,
-          escalaId: novaEscalaId || undefined,
-          horarioTrabalho: esc ? { ...esc.horario } : c.horarioTrabalho,
-        };
-      }
-      return c;
-    });
-
-    setColaboradores(colabsAtualizados);
-    localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(colabsAtualizados));
-
-    const alvo = colabsAtualizados.find((c) => c.id === colaboradorId);
-    if (alvo) {
-      setDoc(doc(db, "colaboradores", alvo.id), cleanForFirestore(alvo)).catch(() => {});
-      fetch(`/api/colaboradores/${colaboradorId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          escalaId: alvo.escalaId,
-          horarioTrabalho: alvo.horarioTrabalho,
-        }),
-      }).catch(() => {});
-
-      if (esc) {
-        showToast("sucesso", "Escala Vinculada!", `${alvo.nome} foi vinculado à escala: "${esc.nome}".`);
-      } else {
-        showToast("aviso", "Escala Removida", `${alvo.nome} foi desvinculado de escala padrão.`);
-      }
-    }
+    handleAbrirModalAlterarEscala([colaboradorId], novaEscalaId);
   };
 
   // Abrir modal de novo colaborador
@@ -1723,6 +1999,8 @@ export default function App() {
       setFormColabDiferenciarPorDia(false);
     }
 
+    setFormColabAplicarPorData(true);
+    setFormColabDataVigenciaEscala(obterHojeIsoLocal());
     setSubAbaColaborador("novo");
     setModalColaboradorAberta(true);
   };
@@ -1758,6 +2036,31 @@ export default function App() {
 
     if (colaboradorEditando) {
       // Edição
+      const horarioMudou =
+        JSON.stringify(novoHorario) !== JSON.stringify(colaboradorEditando.horarioTrabalho) ||
+        (formEscalaVinculadaId || undefined) !== colaboradorEditando.escalaId;
+
+      let historicoEditado = colaboradorEditando.historicoEscalas;
+      let escalaFinalHoje = formEscalaVinculadaId || undefined;
+      let horarioFinalHoje = novoHorario;
+
+      if (horarioMudou && formColabAplicarPorData) {
+        const escalaSel = escalas.find((esc) => esc.id === formEscalaVinculadaId);
+        const nomeEsc = escalaSel
+          ? escalaSel.nome
+          : `Personalizada (${novoHorario.entrada}–${novoHorario.saida})`;
+        const resVig = construirHistoricoComNovaVigencia(colaboradorEditando, {
+          dataInicioBR: converterIsoParaBR(formColabDataVigenciaEscala || obterHojeIsoLocal()),
+          escalaId: formEscalaVinculadaId || undefined,
+          nomeEscala: nomeEsc,
+          horario: novoHorario,
+          observacao: "Alterado no cadastro do colaborador",
+        });
+        historicoEditado = resVig.historicoAtualizado;
+        escalaFinalHoje = resVig.escalaIdHoje;
+        horarioFinalHoje = resVig.horarioHoje;
+      }
+
       const atualizados = colaboradores.map((c) => {
         if (c.id === colaboradorEditando.id) {
           return {
@@ -1769,8 +2072,9 @@ export default function App() {
             saldoAnteriorBancoMinutos: minutosTotaisBanco,
             dataInicioSaldo: formDataInicioSaldo.trim() || "01/09/2026",
             observacaoSaldo: formObsSaldo.trim(),
-            escalaId: formEscalaVinculadaId || undefined,
-            horarioTrabalho: novoHorario,
+            escalaId: escalaFinalHoje,
+            horarioTrabalho: horarioFinalHoje,
+            historicoEscalas: historicoEditado,
           };
         }
         return c;
@@ -1797,8 +2101,9 @@ export default function App() {
           saldoAnteriorBancoMinutos: minutosTotaisBanco,
           dataInicioSaldo: formDataInicioSaldo.trim(),
           observacaoSaldo: formObsSaldo.trim(),
-          escalaId: formEscalaVinculadaId || undefined,
-          horarioTrabalho: novoHorario,
+          escalaId: escalaFinalHoje,
+          horarioTrabalho: horarioFinalHoje,
+          historicoEscalas: historicoEditado,
         }),
       }).catch(() => {});
 
@@ -1811,7 +2116,9 @@ export default function App() {
           mesAno: fechamentoAtual.mesAno,
           salarioBase: salarioNumerico,
           saldoAnteriorBancoMinutos: minutosTotaisBanco,
-          horarioNominal: novoHorario,
+          horarioNominal: horarioFinalHoje,
+          historicoEscalas: historicoEditado,
+          escalasCatalogo: escalas,
         });
         setFechamentoAtual(recalculado);
       }
@@ -1916,6 +2223,7 @@ export default function App() {
 
     // Recalcular fechamento se ativo
     if (fechamentoAtual && (fechamentoAtual.colaboradorId === colabAjustandoBanco.id || fechamentoAtual.colaboradorNome === colabAjustandoBanco.nome)) {
+      const colabAtivo = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId) || colabAjustandoBanco;
       const recalculado = calcularFechamentoMensal(fechamentoAtual.dias, criterios, {
         colaboradorNome: fechamentoAtual.colaboradorNome,
         colaboradorCargo: fechamentoAtual.colaboradorCargo,
@@ -1923,7 +2231,9 @@ export default function App() {
         mesAno: fechamentoAtual.mesAno,
         salarioBase: fechamentoAtual.salarioBase,
         saldoAnteriorBancoMinutos: novoSaldoMinutos,
-        horarioNominal: colabAjustandoBanco.horarioTrabalho,
+        horarioNominal: colabAtivo.horarioTrabalho,
+        historicoEscalas: colabAtivo.historicoEscalas,
+        escalasCatalogo: escalas,
       });
       setFechamentoAtual(recalculado);
     }
@@ -2227,6 +2537,8 @@ export default function App() {
         salarioBase: fechamentoAtual.salarioBase,
         saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
         horarioNominal: colabAtivo?.horarioTrabalho,
+        historicoEscalas: colabAtivo?.historicoEscalas,
+        escalasCatalogo: escalas,
       });
       setFechamentoAtual(recalculado);
     }
@@ -2253,6 +2565,8 @@ export default function App() {
         salarioBase: fechamentoAtual.salarioBase,
         saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
         horarioNominal: colabAtivo?.horarioTrabalho,
+        historicoEscalas: colabAtivo?.historicoEscalas,
+        escalasCatalogo: escalas,
       });
       setFechamentoAtual(recalculado);
     }
@@ -2274,7 +2588,8 @@ export default function App() {
       let saida = "17:00";
       let ativoHoje = true;
 
-      const h = colab.horarioTrabalho || {
+      const infoHoje = resolverEscalaEHorarioColaborador(colab, escalas);
+      const h = infoHoje.horario || {
         entrada: "08:00",
         almocoSaida: "12:00",
         almocoRetorno: "13:00",
@@ -2359,7 +2674,6 @@ export default function App() {
       }
 
       const progressoPct = jornadaTotalMin > 0 ? Math.min(100, Math.round((minutosTrabalhados / jornadaTotalMin) * 100)) : 0;
-      const escalaObj = escalas.find((e) => e.id === colab.escalaId);
 
       return {
         colab,
@@ -2375,7 +2689,7 @@ export default function App() {
         jornadaTotalMin,
         minutosTrabalhados,
         progressoPct,
-        escalaNome: escalaObj ? escalaObj.nome : "Personalizada",
+        escalaNome: infoHoje.nomeEscala || "Personalizada",
         departamento: colab.departamento || "Operações",
       };
     });
@@ -2414,9 +2728,23 @@ export default function App() {
 
         diasMes.forEach((d) => {
           const obsLower = (d.observacao || "").toLowerCase();
+          const resDia = resolverHorarioParaData({
+            dataStr: d.dataStr,
+            horarioPadrao: colab.horarioTrabalho,
+            escalaIdPadrao: colab.escalaId,
+            historicoEscalas: colab.historicoEscalas,
+            escalasCatalogo: escalas,
+          });
+          const horDia = resDia.horario || colab.horarioTrabalho;
+          const cfgDia =
+            horDia?.diferenciarPorDia && horDia?.diasSemanaConfig
+              ? horDia.diasSemanaConfig[d.diaSemana]
+              : undefined;
+          const ehFolgaNaEscala =
+            (cfgDia && !cfgDia.ativo) ||
+            (!cfgDia && (d.diaSemana === "Dom" || (d.diaSemana === "Sáb" && !horDia?.sabadoAtivo)));
           const eDiaUtil =
-            d.diaSemana !== "Sáb" &&
-            d.diaSemana !== "Dom" &&
+            !ehFolgaNaEscala &&
             !d.ehFeriado &&
             !obsLower.includes("feriado") &&
             !obsLower.includes("férias") &&
@@ -2576,6 +2904,7 @@ export default function App() {
       comprovantes,
       solicitacoes,
       horarioNominal: horarioResolvidoPortal,
+      escalasCatalogo: escalas,
       fechamentosSalvos,
     });
 
@@ -2609,6 +2938,8 @@ export default function App() {
       salarioBase: salario,
       saldoAnteriorBancoMinutos: saldoAnt,
       horarioNominal: horarioResolvidoPortal,
+      historicoEscalas: colab.historicoEscalas,
+      escalasCatalogo: escalas,
     });
 
     setFechamentoAtual(recalculado);
@@ -2819,6 +3150,7 @@ export default function App() {
         });
       }
 
+      const colabSolic = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId);
       const recal = calcularFechamentoMensal(diasAtualizados, criterios, {
         colaboradorNome: fechamentoAtual.colaboradorNome,
         colaboradorCargo: fechamentoAtual.colaboradorCargo,
@@ -2826,6 +3158,9 @@ export default function App() {
         mesAno: fechamentoAtual.mesAno,
         salarioBase: fechamentoAtual.salarioBase,
         saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
+        horarioNominal: colabSolic?.horarioTrabalho,
+        historicoEscalas: colabSolic?.historicoEscalas,
+        escalasCatalogo: escalas,
       });
       setFechamentoAtual(recal);
     }
@@ -3101,6 +3436,7 @@ export default function App() {
       comprovantes,
       solicitacoes,
       horarioNominal: horarioOcr,
+      escalasCatalogo: escalas,
       fechamentosSalvos,
     });
 
@@ -3154,6 +3490,8 @@ export default function App() {
         salarioBase: colab.salarioBase,
         saldoAnteriorBancoMinutos: saldoAnteriorOcr,
         horarioNominal: horarioFb,
+        historicoEscalas: colab.historicoEscalas,
+        escalasCatalogo: escalas,
       });
 
       setFechamentoAtual(fech);
@@ -3207,6 +3545,7 @@ export default function App() {
       comprovantes,
       solicitacoes,
       horarioNominal: horarioResolvido,
+      escalasCatalogo: escalas,
       fechamentosSalvos,
     });
 
@@ -3218,6 +3557,8 @@ export default function App() {
       salarioBase: colab.salarioBase,
       saldoAnteriorBancoMinutos: saldoAnteriorParaCalculo,
       horarioNominal: horarioResolvido,
+      historicoEscalas: colab.historicoEscalas,
+      escalasCatalogo: escalas,
     });
 
     setFechamentoAtual(fechamentoGerado);
@@ -3385,6 +3726,8 @@ export default function App() {
       salarioBase: fechamentoAtual.salarioBase,
       saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
       horarioNominal: horarioResolvidoEdit,
+      historicoEscalas: colab?.historicoEscalas,
+      escalasCatalogo: escalas,
     });
 
     setFechamentoAtual(recalculado);
@@ -3630,6 +3973,8 @@ export default function App() {
       salarioBase: fechamentoAtual.salarioBase,
       saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
       horarioNominal: horarioResolvidoEdit,
+      historicoEscalas: colab?.historicoEscalas,
+      escalasCatalogo: escalas,
     });
 
     setFechamentoAtual(recalculado);
@@ -3786,6 +4131,8 @@ export default function App() {
         salarioBase: fechamentoAtual.salarioBase,
         saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
         horarioNominal: horarioResolvido,
+        historicoEscalas: colab?.historicoEscalas,
+        escalasCatalogo: escalas,
       });
 
       setFechamentoAtual(fechamentoParaSalvar);
@@ -3954,6 +4301,7 @@ export default function App() {
           comprovantes,
           solicitacoes,
           horarioNominal: horarioResolvido,
+          escalasCatalogo: escalas,
           fechamentosSalvos,
         })
       : fechamentoAtual.saldoAnteriorBancoMinutos;
@@ -3991,6 +4339,8 @@ export default function App() {
       salarioBase: colab?.salarioBase ?? fechamentoAtual.salarioBase,
       saldoAnteriorBancoMinutos: saldoAnteriorParaMes,
       horarioNominal: horarioResolvido,
+      historicoEscalas: colab?.historicoEscalas,
+      escalasCatalogo: escalas,
     });
 
     setFechamentoAtual(recalculado);
@@ -4035,9 +4385,29 @@ export default function App() {
 
     const colabPdf = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId);
     const { horario: horarioPdf } = resolverEscalaEHorarioColaborador(colabPdf, escalas);
-    const jornadaTextoPdf = horarioPdf?.entrada && horarioPdf?.saida
-      ? `${horarioPdf.entrada} às ${horarioPdf.saida} (Intervalo: ${horarioPdf.almocoSaida || "12:00"}–${horarioPdf.almocoRetorno || "13:00"})`
-      : "08:00 às 17:00 (1h Almoço)";
+    const [mPdfStr, aPdfStr] = fechamentoAtual.mesAno.split("/");
+    const resEscalasPdf = colabPdf
+      ? obterResumoEscalasNoMes({
+          mes: parseInt(mPdfStr, 10) || 1,
+          ano: parseInt(aPdfStr, 10) || 2026,
+          horarioPadrao: colabPdf.horarioTrabalho,
+          escalaIdPadrao: colabPdf.escalaId,
+          historicoEscalas: colabPdf.historicoEscalas,
+          escalasCatalogo: escalas,
+        })
+      : [];
+    const jornadaTextoPdf =
+      resEscalasPdf.length > 1
+        ? resEscalasPdf
+            .map((r) =>
+              r.diaInicioNoMes
+                ? `Dia ${String(r.diaInicioNoMes).padStart(2, "0")}+: ${r.horario.entrada}-${r.horario.saida}`
+                : `${r.horario.entrada}-${r.horario.saida}`
+            )
+            .join(" | ")
+        : horarioPdf?.entrada && horarioPdf?.saida
+        ? `${horarioPdf.entrada} às ${horarioPdf.saida} (Intervalo: ${horarioPdf.almocoSaida || "12:00"}–${horarioPdf.almocoRetorno || "13:00"})`
+        : "08:00 às 17:00 (1h Almoço)";
 
     const doc = new jsPDF("p", "mm", "a4");
     const pageWidth = doc.internal.pageSize.getWidth();
@@ -6126,6 +6496,7 @@ export default function App() {
             colaboradores={colaboradores}
             colaboradorSelecionadoId={userRole === "funcionario" ? portalColaboradorId : (colaboradorSelecionadoId || portalColaboradorId || colaboradores[0]?.id)}
             criterios={criterios}
+            escalas={escalas}
             comprovantes={comprovantes}
             solicitacoes={solicitacoes}
             userRole={userRole}
@@ -6138,6 +6509,9 @@ export default function App() {
             }}
             onShowToast={showToast}
             onAbrirModalFerias={(cid) => handleAbrirModalFerias(cid)}
+            onAbrirModalAlterarEscala={
+              userRole === "admin" ? (cid) => handleAbrirModalAlterarEscala([cid]) : undefined
+            }
             onVoltar={() => setAbaAtiva(userRole === "funcionario" ? "baterPonto" : "dashboard")}
           />
         )}
@@ -6276,6 +6650,7 @@ export default function App() {
                     comprovantes,
                     solicitacoes,
                     horarioNominal: infoEscala.horario,
+                    escalasCatalogo: escalas,
                     fechamentosSalvos,
                   });
                   const fechamentoPortal = calcularFechamentoMensal(diasSincronizadosPortal, criterios, {
@@ -6286,6 +6661,8 @@ export default function App() {
                     salarioBase: colabAtual.salarioBase,
                     saldoAnteriorBancoMinutos: saldoAnteriorPortal,
                     horarioNominal: infoEscala.horario,
+                    historicoEscalas: colabAtual.historicoEscalas,
+                    escalasCatalogo: escalas,
                   });
                   const saldoMin = fechamentoPortal.saldoAcumuladoFinalMinutos;
                   const ehPositivo = saldoMin >= 0;
@@ -7109,9 +7486,53 @@ export default function App() {
                 <p className="text-xs text-slate-400">
                   Cargo: {fechamentoAtual.colaboradorCargo} • Salário Base: R$ {(Number(fechamentoAtual.salarioBase) || 2450).toFixed(2)} (Valor Hora: R$ {(Number(fechamentoAtual.valorHora) || 11.14).toFixed(2)})
                 </p>
+                {(() => {
+                  const colabEsp = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId);
+                  if (!colabEsp) return null;
+                  const [mEspStr, aEspStr] = fechamentoAtual.mesAno.split("/");
+                  const resEscMes = obterResumoEscalasNoMes({
+                    mes: parseInt(mEspStr, 10) || 1,
+                    ano: parseInt(aEspStr, 10) || 2026,
+                    horarioPadrao: colabEsp.horarioTrabalho,
+                    escalaIdPadrao: colabEsp.escalaId,
+                    historicoEscalas: colabEsp.historicoEscalas,
+                    escalasCatalogo: escalas,
+                  });
+                  if (resEscMes.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                      <span className="inline-flex items-center gap-1 text-slate-400 font-semibold">
+                        <CalendarClock className="w-3.5 h-3.5 text-emerald-400" /> Escala no mês:
+                      </span>
+                      {resEscMes.map((seg, sIdx) => (
+                        <span
+                          key={`${seg.dataInicioEfetiva}_${sIdx}`}
+                          className={`px-2 py-0.5 rounded-full border font-semibold ${
+                            seg.inicioNoMes
+                              ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                              : "bg-slate-950 text-slate-300 border-slate-700"
+                          }`}
+                        >
+                          {seg.diaInicioNoMes
+                            ? `A partir dia ${String(seg.diaInicioNoMes).padStart(2, "0")}: `
+                            : ""}
+                          {seg.nomeEscala} ({seg.horario.entrada}–{seg.horario.saida})
+                        </span>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleAbrirModalAlterarEscala(fechamentoAtual.colaboradorId ? [fechamentoAtual.colaboradorId] : undefined)}
+                  className="px-3.5 py-2 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white text-xs font-bold rounded-xl border border-emerald-500/30 flex items-center gap-1.5 transition-all cursor-pointer"
+                  title="Alterar escala deste colaborador a partir de uma data específica"
+                >
+                  <CalendarClock className="w-3.5 h-3.5" /> Mudar Escala
+                </button>
                 <button
                   type="button"
                   onClick={() => handleAbrirModalFerias(fechamentoAtual.colaboradorId)}
@@ -7368,6 +7789,10 @@ export default function App() {
                       const ehAtestadoDia = !ehFeriasDia && (obsLower.includes("atestado") || obsLower.includes("médico"));
                       const ehAtestadoParcial = ehAtestadoDia && obsLower.includes("parcial");
                       const ehAtestadoIntegral = ehAtestadoDia && !ehAtestadoParcial;
+                      const colabGradeEsp = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId);
+                      const vigInicioDia = colabGradeEsp?.historicoEscalas?.find(
+                        (v) => normalizarDataParaDDMMYYYY(v.dataInicio) === d.dataStr && v.dataInicio !== "01/01/2020"
+                      );
 
                       return (
                         <tr
@@ -7495,6 +7920,14 @@ export default function App() {
                           </td>
                           <td className="py-2 px-3 font-sans">
                             <div className="space-y-1">
+                              {vigInicioDia && (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
+                                    <CalendarClock className="w-2.5 h-2.5" />
+                                    Início Nova Escala: {vigInicioDia.nomeEscala} ({vigInicioDia.horario.entrada}–{vigInicioDia.horario.saida})
+                                  </span>
+                                </div>
+                              )}
                               {ehFeriasDia && (
                                 <div className="flex items-center gap-1.5">
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border bg-sky-500/15 text-sky-300 border-sky-500/30">
@@ -7794,6 +8227,7 @@ export default function App() {
             comprovantes={comprovantes}
             solicitacoes={solicitacoes}
             criterios={criterios}
+            escalasCatalogo={escalas}
             fechamentosSalvos={fechamentosSalvos}
             mesesOpcoes={MESES_OPCOES}
             mesInicial={mesAnoInput || obterMesAnoAtual()}
@@ -8050,6 +8484,7 @@ export default function App() {
                     const novosCriterios = { ...criterios, feriadosFixos: FERIADOS_FIXOS_PADRAO };
                     setCriterios(novosCriterios);
                     if (fechamentoAtual) {
+                      const colabFer = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId);
                       const recalculado = calcularFechamentoMensal(fechamentoAtual.dias, novosCriterios, {
                         colaboradorNome: fechamentoAtual.colaboradorNome,
                         colaboradorCargo: fechamentoAtual.colaboradorCargo,
@@ -8057,6 +8492,9 @@ export default function App() {
                         mesAno: fechamentoAtual.mesAno,
                         salarioBase: fechamentoAtual.salarioBase,
                         saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
+                        horarioNominal: colabFer?.horarioTrabalho,
+                        historicoEscalas: colabFer?.historicoEscalas,
+                        escalasCatalogo: escalas,
                       });
                       setFechamentoAtual(recalculado);
                     }
@@ -8231,13 +8669,23 @@ export default function App() {
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleAbrirNovaEscala}
-                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-emerald-600/30 flex items-center gap-2 transition-all shrink-0"
-                >
-                  <Plus className="w-4 h-4" /> Criar Nova Escala
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleAbrirModalAlterarEscala()}
+                    className="px-4 py-2.5 bg-sky-500/15 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer"
+                    title="Alterar a escala de colaboradores especificando a data de início (meio do mês)"
+                  >
+                    <Calendar className="w-4 h-4" /> Alterar Escala por Data
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAbrirNovaEscala}
+                    className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-emerald-600/30 flex items-center gap-2 transition-all shrink-0"
+                  >
+                    <Plus className="w-4 h-4" /> Criar Nova Escala
+                  </button>
+                </div>
               </div>
 
               {/* Barra de Filtros e Busca de Escalas */}
@@ -8521,6 +8969,15 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => handleAbrirModalAlterarEscala()}
+                    className="px-3.5 py-2.5 bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    title="Alterar a escala de colaboradores a partir de uma data específica (meio do mês)"
+                  >
+                    <CalendarClock className="w-3.5 h-3.5" /> Alterar Escala por Data
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => handleAbrirModalFerias()}
@@ -8889,6 +9346,28 @@ export default function App() {
                         )}
                       </div>
                     </div>
+
+                    {colaboradorEditando && (
+                      <div className="mt-2 pt-2 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <label className="flex items-center gap-2 cursor-pointer text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={formColabAplicarPorData}
+                            onChange={(e) => setFormColabAplicarPorData(e.target.checked)}
+                            className="rounded text-emerald-600 bg-slate-950 border-slate-700"
+                          />
+                          <span>Se alterar a escala/horário, considerar a partir da data:</span>
+                        </label>
+                        {formColabAplicarPorData && (
+                          <input
+                            type="date"
+                            value={formColabDataVigenciaEscala}
+                            onChange={(e) => setFormColabDataVigenciaEscala(e.target.value)}
+                            className="bg-slate-950 border border-emerald-500/40 rounded-xl px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Toggle: Diferenciar por dia da semana no Colaborador */}
@@ -9276,8 +9755,8 @@ export default function App() {
                               <select
                                 value={c.escalaId || ""}
                                 onChange={(e) => handleVincularEscalaRapido(c.id, e.target.value)}
-                                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 font-medium"
-                                title="Alterar escala deste colaborador"
+                                className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 font-medium"
+                                title="Alterar escala deste colaborador com data de vigência"
                               >
                                 <option value="">-- Personalizado (Sem escala fixa vinculada) --</option>
                                 {escalas.map((esc) => (
@@ -9286,7 +9765,31 @@ export default function App() {
                                   </option>
                                 ))}
                               </select>
+                              <button
+                                type="button"
+                                onClick={() => handleAbrirModalAlterarEscala([c.id], c.escalaId)}
+                                className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 text-[11px] font-bold flex items-center gap-1 shrink-0 transition-all cursor-pointer"
+                                title="Mudar escala a partir de uma data específica"
+                              >
+                                <Calendar className="w-3 h-3" /> Data
+                              </button>
                             </div>
+
+                            {c.historicoEscalas && c.historicoEscalas.filter((v) => v.dataInicio !== "01/01/2020").length > 0 && (
+                              <div className="pt-1.5 border-t border-slate-800/70 space-y-1 text-[10px]">
+                                <div className="text-sky-300 font-bold flex items-center gap-1">
+                                  <History className="w-3 h-3" /> Mudanças por data ({c.historicoEscalas.filter((v) => v.dataInicio !== "01/01/2020").length}):
+                                </div>
+                                {c.historicoEscalas
+                                  .filter((v) => v.dataInicio !== "01/01/2020")
+                                  .slice(-2)
+                                  .map((v) => (
+                                    <div key={v.id} className="text-slate-300 font-mono truncate">
+                                      • A partir de <strong className="text-emerald-300">{normalizarDataParaDDMMYYYY(v.dataInicio)}</strong>: {v.nomeEscala}
+                                    </div>
+                                  ))}
+                              </div>
+                            )}
                           </div>
 
                           {/* Seção 2: Horário Nominal de Trabalho */}
@@ -10197,7 +10700,21 @@ export default function App() {
                 <div className="space-y-4">
                   {/* Banner Explicativo */}
                   <div className="p-3.5 rounded-2xl bg-emerald-950/40 border border-emerald-500/20 text-xs text-emerald-300 leading-relaxed">
-                    Marque os funcionários que devem seguir esta escala de trabalho. Ao salvar, os horários contratuais de entrada, saída, almoço e sábado serão atualizados automaticamente para os colaboradores selecionados.
+                    Marque os funcionários que devem seguir esta escala de trabalho e escolha a partir de qual data a mudança passa a valer. Dias anteriores continuam apurados pela escala antiga.
+                  </div>
+
+                  {/* Data de Início da Vigência no Vínculo em Lote */}
+                  <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                    <label className="font-bold text-emerald-400 flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4" />
+                      Considerar esta escala a partir de:
+                    </label>
+                    <input
+                      type="date"
+                      value={modalVincularDataInicio}
+                      onChange={(e) => setModalVincularDataInicio(e.target.value)}
+                      className="bg-slate-900 border border-emerald-500/40 rounded-xl px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                    />
                   </div>
 
                   {/* Controles de Busca e Seleção Rápida */}
@@ -10373,6 +10890,17 @@ export default function App() {
           onFechar={() => setModalFeriasAberta(false)}
           onSalvarFerias={handleSalvarFerias}
           onExcluirFerias={handleExcluirFerias}
+        />
+
+        <ModalAlterarEscalaComData
+          aberta={modalAlterarEscalaAberta}
+          colaboradores={colaboradores}
+          escalas={escalas}
+          colaboradoresIniciaisIds={alterarEscalaColabsIniciaisIds}
+          escalaInicialId={alterarEscalaInicialId}
+          onFechar={() => setModalAlterarEscalaAberta(false)}
+          onSalvarMudancaEscala={aplicarMudancaEscalaComData}
+          onExcluirVigencia={handleExcluirVigenciaEscala}
         />
 
         </ErrorBoundary>

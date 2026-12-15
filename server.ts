@@ -87,6 +87,7 @@ let colaboradores: Array<{
   senha?: string;
   primeiroAcesso?: boolean;
   escalaId?: string;
+  historicoEscalas?: any[];
   horarioTrabalho: {
     entrada: string;
     almocoSaida: string;
@@ -574,6 +575,7 @@ app.post("/api/colaboradores", (req, res) => {
     senha,
     primeiroAcesso,
     escalaId,
+    historicoEscalas,
   } = req.body;
 
   if (!nome || !cargo) {
@@ -592,6 +594,7 @@ app.post("/api/colaboradores", (req, res) => {
     senha: senha || "Aec2026@",
     primeiroAcesso: primeiroAcesso !== undefined ? Boolean(primeiroAcesso) : true,
     escalaId: escalaId || undefined,
+    historicoEscalas: Array.isArray(historicoEscalas) ? historicoEscalas : undefined,
     horarioTrabalho: horarioTrabalho || {
       entrada: "08:00",
       almocoSaida: "12:00",
@@ -635,6 +638,7 @@ app.put("/api/colaboradores/:id", (req, res) => {
       dataInicioSaldo: dados.dataInicioSaldo || "01/09/2026",
       observacaoSaldo: dados.observacaoSaldo || "",
       escalaId: dados.escalaId !== undefined ? dados.escalaId : undefined,
+      historicoEscalas: Array.isArray(dados.historicoEscalas) ? dados.historicoEscalas : undefined,
       horarioTrabalho: dados.horarioTrabalho || {
         entrada: "08:00",
         almocoSaida: "12:00",
@@ -670,6 +674,10 @@ app.put("/api/colaboradores/:id", (req, res) => {
     dataInicioSaldo: dados.dataInicioSaldo !== undefined ? dados.dataInicioSaldo : colabExistente.dataInicioSaldo,
     observacaoSaldo: dados.observacaoSaldo !== undefined ? dados.observacaoSaldo : colabExistente.observacaoSaldo,
     escalaId: dados.escalaId !== undefined ? dados.escalaId : colabExistente.escalaId,
+    historicoEscalas:
+      dados.historicoEscalas !== undefined
+        ? dados.historicoEscalas
+        : colabExistente.historicoEscalas,
     horarioTrabalho: dados.horarioTrabalho ? { ...colabExistente.horarioTrabalho, ...dados.horarioTrabalho } : colabExistente.horarioTrabalho,
     fotoCadastro: dados.fotoCadastro !== undefined ? dados.fotoCadastro : colabExistente.fotoCadastro,
     senha: dados.senha !== undefined ? dados.senha : colabExistente.senha,

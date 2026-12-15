@@ -20,13 +20,16 @@ import {
 } from "lucide-react";
 import {
   CriteriosApuracao,
+  EscalaCatalogoBasica,
   HorarioTrabalhoColab,
   ResumoMensalFechamento,
+  VigenciaEscalaColab,
   calcularFechamentoMensal,
   calcularSaldoAnteriorAutomaticoParaMes,
   gerarDiasMes,
   minutosParaHora,
   minutosParaTextoExtenso,
+  obterResumoEscalasNoMes,
   sincronizarBatidasComDias,
 } from "../lib/calculosPonto";
 
@@ -50,6 +53,7 @@ export interface ColaboradorRelatorio {
   observacaoSaldo?: string;
   escalaId?: string;
   horarioTrabalho: HorarioTrabalhoColab;
+  historicoEscalas?: VigenciaEscalaColab[];
   historicoBancoFechamentos?: Record<string, BancoFechamentoRegistro>;
 }
 
@@ -77,6 +81,7 @@ interface RelatorioFechamentoMensalProps {
   comprovantes: any[];
   solicitacoes: any[];
   criterios: CriteriosApuracao;
+  escalasCatalogo?: EscalaCatalogoBasica[];
   fechamentosSalvos?: Array<{ fechamento: ResumoMensalFechamento }>;
   mesesOpcoes: { valor: string; rotulo: string }[];
   mesInicial: string;
@@ -113,6 +118,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
   comprovantes,
   solicitacoes,
   criterios,
+  escalasCatalogo,
   fechamentosSalvos,
   mesesOpcoes,
   mesInicial,
@@ -161,7 +167,26 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
           anoNum
         );
 
-        const { nomeEscala, horario } = resolverHorarioColab(colab);
+        const { nomeEscala: nomeEscalaPadrao, horario } = resolverHorarioColab(colab);
+        const escalasNoMes = obterResumoEscalasNoMes({
+          mes: mesNum,
+          ano: anoNum,
+          horarioPadrao: horario,
+          escalaIdPadrao: colab.escalaId,
+          historicoEscalas: colab.historicoEscalas,
+          escalasCatalogo,
+        });
+        const nomeEscala =
+          escalasNoMes.length > 1
+            ? escalasNoMes
+                .map((escItem, idx) =>
+                  idx === 0
+                    ? escItem.nomeEscala
+                    : `${escItem.nomeEscala} (a partir dia ${String(escItem.diaInicioNoMes || 1).padStart(2, "0")})`
+                )
+                .join(" → ")
+            : escalasNoMes[0]?.nomeEscala || nomeEscalaPadrao;
+
         const registroBanco = colab.historicoBancoFechamentos?.[mesSelecionado];
         const saldoAnteriorBase = calcularSaldoAnteriorAutomaticoParaMes({
           colaborador: colab,
@@ -170,6 +195,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
           comprovantes,
           solicitacoes,
           horarioNominal: horario,
+          escalasCatalogo,
           fechamentosSalvos,
         });
 
@@ -181,6 +207,8 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
           salarioBase: colab.salarioBase,
           saldoAnteriorBancoMinutos: saldoAnteriorBase,
           horarioNominal: horario,
+          historicoEscalas: colab.historicoEscalas,
+          escalasCatalogo,
         });
 
         let statusBanco: "atualizado" | "divergente" | "pendente" = "pendente";
@@ -203,7 +231,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
         };
       })
       .sort((a, b) => a.colaborador.nome.localeCompare(b.colaborador.nome));
-  }, [colaboradores, comprovantes, solicitacoes, criterios, fechamentosSalvos, mesSelecionado, resolverHorarioColab]);
+  }, [colaboradores, comprovantes, solicitacoes, criterios, escalasCatalogo, fechamentosSalvos, mesSelecionado, resolverHorarioColab]);
 
   const linhasFiltradas = useMemo(() => {
     const q = busca.trim().toLowerCase();
