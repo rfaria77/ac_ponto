@@ -1,5 +1,4 @@
 import express from "express";
-import { createServer as createViteServer } from "vite";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
@@ -12,6 +11,7 @@ dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
+app.disable("x-powered-by");
 app.use(express.json({ limit: "20mb" }));
 
 // Initialize Gemini AI SDK
@@ -339,6 +339,7 @@ let comprovantesPonto: Array<{
 
 const DATA_DIR = path.join(__dirname, "data");
 const DB_FILE = path.join(DATA_DIR, "db_store.json");
+const DB_TMP_FILE = path.join(DATA_DIR, "db_store.json.tmp");
 
 function salvarDadosEmDisco() {
   try {
@@ -352,8 +353,11 @@ function salvarDadosEmDisco() {
       comprovantesPonto,
       registrosPonto,
       sedeConfig,
+      criteriosArmazenados,
+      fechamentosSalvos,
     };
-    fs.writeFileSync(DB_FILE, JSON.stringify(backup, null, 2), "utf8");
+    fs.writeFileSync(DB_TMP_FILE, JSON.stringify(backup), "utf8");
+    fs.renameSync(DB_TMP_FILE, DB_FILE);
   } catch (err) {
     console.error("Erro ao salvar dados em disco:", err);
   }
@@ -382,6 +386,12 @@ function carregarDadosDoDisco() {
       if (dados.sedeConfig) {
         sedeConfig = { ...sedeConfig, ...dados.sedeConfig };
       }
+      if (dados.criteriosArmazenados) {
+        criteriosArmazenados = { ...criteriosArmazenados, ...dados.criteriosArmazenados };
+      }
+      if (Array.isArray(dados.fechamentosSalvos)) {
+        fechamentosSalvos = dados.fechamentosSalvos;
+      }
       console.log("📦 Dados persistidos carregados do disco com sucesso!");
     }
   } catch (err) {
@@ -389,7 +399,7 @@ function carregarDadosDoDisco() {
   }
 }
 
-carregarDadosDoDisco();
+// (carregarDadosDoDisco executado após inicializar critérios e fechamentos abaixo)
 
 // Sincronização inicial com Firestore no boot do servidor
 async function inicializarDadosFirestore() {
@@ -511,6 +521,23 @@ app.delete("/api/solicitacoes/:id", (req, res) => {
   res.json({ success: true, message: "Atestado/solicitação removido com sucesso." });
 });
 
+app.get("/api/health", (_req, res) => {
+  const mem = process.memoryUsage();
+  res.json({
+    status: "ok",
+    uptimeSeconds: Math.round(process.uptime()),
+    memoryRssMb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
+    firestoreConnected: Boolean(firestoreDb),
+    counts: {
+      colaboradores: colaboradores.length,
+      escalas: escalas.length,
+      comprovantes: comprovantesPonto.length,
+      solicitacoes: solicitacoesAjustes.length,
+      fechamentos: fechamentosSalvos.length,
+    },
+  });
+});
+
 app.get("/api/comprovantes", (req, res) => {
   const { colaboradorId } = req.query;
   if (colaboradorId) {
@@ -520,13 +547,21 @@ app.get("/api/comprovantes", (req, res) => {
 });
 
 app.post("/api/comprovantes", (req, res) => {
+  const body = req.body || {};
+  const id = body.id || `COMP_${Date.now()}`;
   const novo = {
-    ...req.body,
-    id: req.body.id || `COMP_${Date.now()}`,
-    nsr: req.body.nsr || (comprovantesPonto.length + 1),
-    timestamp: req.body.timestamp || new Date().toISOString(),
+    ...body,
+    id,
+    nsr: body.nsr || comprovantesPonto.length + 1,
+    timestamp: body.timestamp || new Date().toISOString(),
   };
-  comprovantesPonto.unshift(novo);
+  const existenteIdx = comprovantesPonto.findIndex((c) => c.id === id);
+  if (existenteIdx >= 0) {
+    comprovantesPonto[existenteIdx] = novo;
+  } else {
+    comprovantesPonto.unshift(novo);
+  }
+  salvarDadosEmDisco();
   res.json({ success: true, comprovante: novo });
 });
 app.get("/api/sede", (req, res) => {
@@ -814,9 +849,14 @@ app.post("/api/registrar-ponto", async (req, res) => {
     const baseLon = colaborador.localPermitido?.lon ?? sedeConfig.lon;
     const raioPermitido = colaborador.localPermitido?.raio ?? sedeConfig.raioMaximoMetros;
 
-    const distancia = calcularDistanciaMetros(latUsuario, lonUsuario, baseLat, baseLon);
+    const latNum = Number(latUsuario);
+    const lonNum = Number(lonUsuario);
+    const coordenadasValidas = Number.isFinite(latNum) && Number.isFinite(lonNum);
+    const distancia = coordenadasValidas
+      ? calcularDistanciaMetros(latNum, lonNum, baseLat, baseLon)
+      : 0;
     const distanciaArredondada = Math.round(distancia * 100) / 100;
-    const geoValida = distancia <= raioPermitido;
+    const geoValida = coordenadasValidas && distancia <= raioPermitido;
 
     // 2. Gemini AI Biometric Verification
     let resultadoBio = {
@@ -847,12 +887,15 @@ app.post("/api/registrar-ponto", async (req, res) => {
             },
           };
         } else {
-          const fetchImg = await fetch(fotoUrl);
+          const fetchImg = await fetch(fotoUrl, { signal: AbortSignal.timeout(8000) });
+          if (!fetchImg.ok) {
+            throw new Error(`Falha ao carregar foto de referência (HTTP ${fetchImg.status})`);
+          }
           const buffer = await fetchImg.arrayBuffer();
           const b64 = Buffer.from(buffer).toString("base64");
           refPart = {
             inlineData: {
-              mimeType: "image/jpeg",
+              mimeType: fetchImg.headers.get("content-type") || "image/jpeg",
               data: b64,
             },
           };
@@ -931,7 +974,9 @@ app.post("/api/registrar-ponto", async (req, res) => {
     }
 
     const aprovado = statusRegistro === "AProvado";
-    const enderecoGPS = `Lat: ${Number(latUsuario).toFixed(5)}, Lon: ${Number(lonUsuario).toFixed(5)} (${distanciaArredondada}m da base — Tupaciguara, MG)`;
+    const enderecoGPS = coordenadasValidas
+      ? `Lat: ${latNum.toFixed(5)}, Lon: ${lonNum.toFixed(5)} (${distanciaArredondada}m da base — Tupaciguara, MG)`
+      : "Localização não disponível";
 
     const registro = {
       id: `REG_${Date.now()}`,
@@ -992,6 +1037,7 @@ interface FechamentoArmazenado {
 }
 
 let fechamentosSalvos: FechamentoArmazenado[] = [];
+carregarDadosDoDisco();
 
 // Endpoint para zerar todos os dados pré-cadastrados (início do zero)
 app.post("/api/reset-dados", (req, res) => {
@@ -1000,6 +1046,7 @@ app.post("/api/reset-dados", (req, res) => {
   fechamentosSalvos = [];
   solicitacoesAjustes = [];
   comprovantesPonto = [];
+  salvarDadosEmDisco();
   res.json({ success: true, message: "Todos os dados foram zerados com sucesso." });
 });
 
@@ -1008,7 +1055,8 @@ app.get("/api/criterios", (req, res) => {
 });
 
 app.post("/api/criterios", (req, res) => {
-  criteriosArmazenados = { ...criteriosArmazenados, ...req.body };
+  criteriosArmazenados = { ...criteriosArmazenados, ...(req.body || {}) };
+  salvarDadosEmDisco();
   res.json({ success: true, criterios: criteriosArmazenados });
 });
 
@@ -1017,7 +1065,7 @@ app.get("/api/fechamentos", (req, res) => {
 });
 
 app.post("/api/fechamentos", (req, res) => {
-  const { fechamento, imagemUrl } = req.body;
+  const { fechamento, imagemUrl } = req.body || {};
   if (!fechamento) {
     return res.status(400).json({ error: "Fechamento é obrigatório" });
   }
@@ -1028,19 +1076,21 @@ app.post("/api/fechamentos", (req, res) => {
     fechamento,
   };
   fechamentosSalvos.unshift(novo);
+  salvarDadosEmDisco();
   res.json({ success: true, fechamentoSalvo: novo });
 });
 
 app.delete("/api/fechamentos/:id", (req, res) => {
   const { id } = req.params;
   fechamentosSalvos = fechamentosSalvos.filter((f) => f.id !== id);
+  salvarDadosEmDisco();
   res.json({ success: true, mensagem: "Fechamento excluído com sucesso." });
 });
 
 // Recalcular apuração com novos dados ou critérios editados
 app.post("/api/recalcular-fechamento", (req, res) => {
   try {
-    const { dias, criterios, colaboradorNome, colaboradorCargo, colaboradorId, mesAno, salarioBase, saldoAnteriorBancoMinutos, horarioNominal } = req.body;
+    const { dias, criterios, colaboradorNome, colaboradorCargo, colaboradorId, mesAno, salarioBase, saldoAnteriorBancoMinutos, horarioNominal } = req.body || {};
     const criteriosUsados = criterios || criteriosArmazenados;
     const resultado = calcularFechamentoMensal(dias, criteriosUsados, {
       colaboradorNome: colaboradorNome || "Colaborador",
@@ -1058,6 +1108,14 @@ app.post("/api/recalcular-fechamento", (req, res) => {
   }
 });
 
+// Middleware global de erro da API (evita queda por JSON malformado ou exceção não tratada)
+app.use("/api", (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error("Erro não tratado na API:", err?.message || err);
+  const status = err?.status || err?.statusCode || 500;
+  res.status(status).json({
+    error: status === 400 ? "Requisição JSON inválida." : "Erro interno no servidor.",
+  });
+});
 
 // Vite middleware setup for development vs production static serving
 const isProduction = process.env.NODE_ENV === "production";
@@ -1068,6 +1126,7 @@ if (isProduction) {
     res.sendFile(path.join(__dirname, "dist", "index.html"));
   });
 } else {
+  const { createServer: createViteServer } = await import("vite");
   const vite = await createViteServer({
     server: { middlewareMode: true },
     appType: "spa",
@@ -1076,6 +1135,26 @@ if (isProduction) {
 }
 
 const PORT = Number(process.env.PORT) || 3000;
-app.listen(PORT, "0.0.0.0", () => {
+const httpServer = app.listen(PORT, "0.0.0.0", () => {
   console.log(`🚀 PontoFácil AI rodando na porta ${PORT}`);
 });
+
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled Promise Rejection no servidor:", reason);
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("Uncaught Exception no servidor:", err);
+});
+
+const encerrarGraciosamente = (sinal: string) => {
+  console.log(`Recebido ${sinal}, salvando dados e encerrando servidor...`);
+  salvarDadosEmDisco();
+  httpServer.close(() => {
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 3000).unref();
+};
+
+process.on("SIGTERM", () => encerrarGraciosamente("SIGTERM"));
+process.on("SIGINT", () => encerrarGraciosamente("SIGINT"));
