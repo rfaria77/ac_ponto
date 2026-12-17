@@ -113,8 +113,6 @@ import {
   formatarDistanciaLegivel,
 } from "./utils/geolocalizacao";
 import { usePWAInstall } from "./hooks/usePWAInstall";
-import { db, cleanForFirestore } from "./lib/firebaseClient";
-import { collection, doc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
 import {
   ContextoBatidasIntervaloHoje,
   calcularLembretesTurnoHoje,
@@ -640,6 +638,16 @@ export default function App() {
     }
     return [];
   });
+  const pendingSyncCompIdsRef = useRef<Set<string>>(new Set());
+  const deletedCompIdsRef = useRef<Set<string>>(new Set());
+  const celulaEditandoEspelhoRef = useRef<{ dia: number; campo: string } | null>(null);
+  const comprovantesRef = useRef<ComprovantePonto[]>(comprovantes);
+  useEffect(() => {
+    comprovantesRef.current = comprovantes;
+  }, [comprovantes]);
+  const sedeFormInicializadaRef = useRef<boolean>(false);
+  const ultimoPollServidorRef = useRef<number>(0);
+
   const [modalComprovanteRecente, setModalComprovanteRecente] = useState<ComprovantePonto | null>(null);
   const [modalMeusComprovantesAberta, setModalMeusComprovantesAberta] = useState<boolean>(false);
 
@@ -750,150 +758,7 @@ export default function App() {
   const [sedeFormRaio, setSedeFormRaio] = useState<number>(sedeConfig.raioPermitidoMetros);
   const [capturandoSedeGps, setCapturandoSedeGps] = useState<boolean>(false);
 
-  // Sincronização em tempo real com Firestore (Sincroniza entre celulares e computadores)
-  useEffect(() => {
-    const unsubColabs = onSnapshot(collection(db, "colaboradores"), (snapshot) => {
-      const lista: Colaborador[] = [];
-      snapshot.forEach((docSnap) => {
-        const d = docSnap.data();
-        lista.push(normalizarColaborador({ ...d, id: docSnap.id }));
-      });
-      if (lista.length > 0) {
-        setColaboradores(lista);
-        localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(lista));
-      }
-    }, (err) => {
-      console.warn("Firestore snapshot colaboradores error:", err);
-    });
 
-    const unsubEscalas = onSnapshot(collection(db, "escalas"), (snapshot) => {
-      const lista: EscalaTrabalho[] = [];
-      snapshot.forEach((docSnap) => {
-        const d = docSnap.data();
-        lista.push(normalizarEscala({ ...d, id: docSnap.id }));
-      });
-      if (lista.length > 0) {
-        setEscalas(lista);
-        localStorage.setItem("ac_gestor_escalas", JSON.stringify(lista));
-      }
-    }, (err) => {
-      console.warn("Firestore snapshot escalas error:", err);
-    });
-
-    const unsubSolic = onSnapshot(collection(db, "solicitacoes_ajustes"), (snapshot) => {
-      const lista: SolicitacaoAjuste[] = [];
-      snapshot.forEach((docSnap) => {
-        lista.push({ ...(docSnap.data() as SolicitacaoAjuste), id: docSnap.id });
-      });
-      setSolicitacoes(lista);
-      localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(lista));
-    }, (err) => {
-      console.warn("Firestore snapshot solicitacoes error:", err);
-    });
-
-    const unsubComp = onSnapshot(collection(db, "comprovantes_ponto"), (snapshot) => {
-      const lista: ComprovantePonto[] = [];
-      snapshot.forEach((docSnap) => {
-        const item = { ...(docSnap.data() as ComprovantePonto), id: docSnap.id };
-        if (item.data === "03/09/2026" && (item.timestampIso?.startsWith("2026-11-03") || docSnap.id.startsWith("COMP_179370"))) {
-          item.data = "03/11/2026";
-          setDoc(doc(db, "comprovantes_ponto", docSnap.id), { data: "03/11/2026" }, { merge: true }).catch(() => {});
-        }
-        lista.push(item);
-      });
-      setComprovantes(lista);
-      localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(lista));
-    }, (err) => {
-      console.warn("Firestore snapshot comprovantes error:", err);
-    });
-
-    const unsubFech = onSnapshot(collection(db, "fechamentos"), (snapshot) => {
-      const lista: FechamentoArmazenado[] = [];
-      snapshot.forEach((docSnap) => {
-        const d = docSnap.data() as FechamentoArmazenado;
-        if (d && d.fechamento) {
-          lista.push({ ...d, id: docSnap.id });
-        }
-      });
-      if (lista.length > 0) {
-        lista.sort((a, b) => String(b.id).localeCompare(String(a.id)));
-        setFechamentosSalvos(lista);
-        localStorage.setItem("ac_gestor_fechamentos", JSON.stringify(lista));
-      }
-    }, (err) => {
-      console.warn("Firestore snapshot fechamentos error:", err);
-    });
-
-    const unsubSede = onSnapshot(
-      doc(db, "configuracoes", "sede"),
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const d = docSnap.data();
-          const novaSede: SedeEmpresaConfig = {
-            nome: d.nome || SEDE_EMPRESA_PADRAO.nome,
-            lat: typeof d.lat === "number" ? d.lat : SEDE_EMPRESA_PADRAO.lat,
-            lon: typeof d.lon === "number" ? d.lon : SEDE_EMPRESA_PADRAO.lon,
-            raioPermitidoMetros:
-              typeof d.raioPermitidoMetros === "number"
-                ? d.raioPermitidoMetros
-                : typeof d.raioMaximoMetros === "number"
-                ? d.raioMaximoMetros
-                : SEDE_EMPRESA_PADRAO.raioPermitidoMetros,
-            exigirLocalizacaoObrigatoria:
-              typeof d.exigirLocalizacaoObrigatoria === "boolean"
-                ? d.exigirLocalizacaoObrigatoria
-                : false,
-          };
-          setSedeConfig(novaSede);
-          setSedeFormNome(novaSede.nome);
-          setSedeFormLat(String(novaSede.lat));
-          setSedeFormLon(String(novaSede.lon));
-          setSedeFormRaio(novaSede.raioPermitidoMetros);
-          localStorage.setItem("ac_gestor_sede", JSON.stringify(novaSede));
-        }
-      },
-      (err) => {
-        console.warn("Firestore snapshot sede error:", err);
-      }
-    );
-
-    fetch("/api/sede")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((dados) => {
-        if (dados && typeof dados.lat === "number" && typeof dados.lon === "number") {
-          const sedeSrv: SedeEmpresaConfig = {
-            nome: dados.nome || SEDE_EMPRESA_PADRAO.nome,
-            lat: dados.lat,
-            lon: dados.lon,
-            raioPermitidoMetros:
-              Number(dados.raioMaximoMetros || dados.raioPermitidoMetros) ||
-              SEDE_EMPRESA_PADRAO.raioPermitidoMetros,
-            exigirLocalizacaoObrigatoria:
-              typeof dados.exigirLocalizacaoObrigatoria === "boolean"
-                ? dados.exigirLocalizacaoObrigatoria
-                : false,
-          };
-          setSedeConfig((prev) => {
-            if (localStorage.getItem("ac_gestor_sede")) return prev;
-            setSedeFormNome(sedeSrv.nome);
-            setSedeFormLat(String(sedeSrv.lat));
-            setSedeFormLon(String(sedeSrv.lon));
-            setSedeFormRaio(sedeSrv.raioPermitidoMetros);
-            return sedeSrv;
-          });
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      unsubColabs();
-      unsubEscalas();
-      unsubSolic();
-      unsubComp();
-      unsubFech();
-      unsubSede();
-    };
-  }, []);
   const [filtroEscalas, setFiltroEscalas] = useState<string>("");
   const [filtroTipoEscala, setFiltroTipoEscala] = useState<string>("todas");
   const [modalEscalaAberta, setModalEscalaAberta] = useState<boolean>(false);
@@ -968,6 +833,10 @@ export default function App() {
 
   // Fechamento ativo em edição/visualização
   const [fechamentoAtual, setFechamentoAtual] = useState<ResumoMensalFechamento | null>(null);
+  const fechamentoAtualRef = useRef<ResumoMensalFechamento | null>(null);
+  useEffect(() => {
+    fechamentoAtualRef.current = fechamentoAtual;
+  }, [fechamentoAtual]);
   const [fechamentosSalvos, setFechamentosSalvos] = useState<FechamentoArmazenado[]>(() => {
     const salvo = localStorage.getItem("ac_gestor_fechamentos");
     if (salvo) {
@@ -1143,6 +1012,7 @@ export default function App() {
     const base = gerarDiasMes(ano, mes, criterios.feriadosFixos);
     
     // 2. Sincroniza com batidas e solicitações aprovadas do estado global
+    const celulaAtiva = celulaEditandoEspelhoRef.current;
     const diasSincronizados = sincronizarBatidasComDias(
       base,
       comprovantes,
@@ -1168,11 +1038,24 @@ export default function App() {
         !prevObsLower.includes("férias") &&
         !prevObsLower.includes("ferias");
 
-      return {
+      const camposBatidaAtivos = ["entrada1", "saida1", "entrada2", "saida2", "entrada3", "saida3"] as const;
+      const diaPreservado: BatidaDia = {
         ...diaSinc,
         ehFeriado: diaSinc.ehFeriado || prevDia.ehFeriado,
         observacao: sincEhPadrao && prevEhManualNaoAtestado ? prevObs : diaSinc.observacao,
       };
+
+      // Não sobrescrever célula que o usuário esteja digitando no momento
+      if (celulaAtiva && celulaAtiva.dia === diaSinc.dia) {
+        const cKey = celulaAtiva.campo as (typeof camposBatidaAtivos)[number];
+        if (cKey === "entrada3" || cKey === "saida3") {
+          diaPreservado[cKey] = prevDia[cKey] ?? "";
+        } else if (camposBatidaAtivos.includes(cKey)) {
+          diaPreservado[cKey] = prevDia[cKey];
+        }
+      }
+
+      return diaPreservado;
     });
 
     const { horario: horarioResolvido } = resolverEscalaEHorarioColaborador(colab, escalas);
@@ -1483,9 +1366,6 @@ export default function App() {
 
       setEscalas(atualizadas);
       localStorage.setItem("ac_gestor_escalas", JSON.stringify(atualizadas));
-      atualizadas.forEach((esc) => {
-        setDoc(doc(db, "escalas", esc.id), cleanForFirestore(esc)).catch(() => {});
-      });
 
       fetch(`/api/escalas/${escalaEditando.id}`, {
         method: "PUT",
@@ -1529,7 +1409,6 @@ export default function App() {
             c.escalaId === escalaEditando.id ||
             c.historicoEscalas?.some((v) => v.escalaId === escalaEditando.id)
           ) {
-            setDoc(doc(db, "colaboradores", c.id), cleanForFirestore(c)).catch(() => {});
             fetch(`/api/colaboradores/${c.id}`, {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
@@ -1559,7 +1438,6 @@ export default function App() {
       const lista = [...escalas, nova];
       setEscalas(lista);
       localStorage.setItem("ac_gestor_escalas", JSON.stringify(lista));
-      setDoc(doc(db, "escalas", nova.id), cleanForFirestore(nova)).catch(() => {});
 
       fetch("/api/escalas", {
         method: "POST",
@@ -1583,7 +1461,6 @@ export default function App() {
     const lista = [...escalas, duplicada];
     setEscalas(lista);
     localStorage.setItem("ac_gestor_escalas", JSON.stringify(lista));
-    setDoc(doc(db, "escalas", duplicada.id), cleanForFirestore(duplicada)).catch(() => {});
     fetch("/api/escalas", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1607,7 +1484,6 @@ export default function App() {
     const atualizadas = escalas.filter((e) => e.id !== id);
     setEscalas(atualizadas);
     localStorage.setItem("ac_gestor_escalas", JSON.stringify(atualizadas));
-    deleteDoc(doc(db, "escalas", id)).catch(() => {});
 
     const colabsAtualizados = colaboradores.map((c) => {
       if (c.escalaId === id) {
@@ -1617,11 +1493,6 @@ export default function App() {
     });
     setColaboradores(colabsAtualizados);
     localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(colabsAtualizados));
-    colabsAtualizados.forEach((c) => {
-      if (!c.escalaId) {
-        setDoc(doc(db, "colaboradores", c.id), cleanForFirestore(c)).catch(() => {});
-      }
-    });
 
     fetch(`/api/escalas/${id}`, { method: "DELETE" }).catch(() => {});
     showToast("sucesso", "Escala Removida", `A escala "${nome}" foi excluída.`);
@@ -1734,7 +1605,6 @@ export default function App() {
 
     colabsAtualizados.forEach((c) => {
       if (!alvosSet.has(c.id)) return;
-      setDoc(doc(db, "colaboradores", c.id), cleanForFirestore(c)).catch(() => {});
       fetch(`/api/colaboradores/${c.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -1810,7 +1680,6 @@ export default function App() {
 
     const alvo = colabsAtualizados.find((c) => c.id === colaboradorId);
     if (alvo) {
-      setDoc(doc(db, "colaboradores", alvo.id), cleanForFirestore(alvo)).catch(() => {});
       fetch(`/api/colaboradores/${alvo.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -1901,7 +1770,6 @@ export default function App() {
     localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(colabsAtualizados));
 
     colabsAtualizados.forEach((c) => {
-      setDoc(doc(db, "colaboradores", c.id), cleanForFirestore(c)).catch(() => {});
       fetch(`/api/colaboradores/${c.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -2095,14 +1963,8 @@ export default function App() {
 
       setColaboradores(atualizados);
       localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(atualizados));
-      const alvoMod = atualizados.find((c) => c.id === colaboradorEditando.id);
-      if (alvoMod) {
-        setDoc(doc(db, "colaboradores", alvoMod.id), cleanForFirestore(alvoMod)).catch((err) => {
-          console.warn("Erro ao persistir colaborador no Firestore:", err);
-        });
-      }
 
-      // Salvar na API
+      // Salvar na API SQLite do servidor
       fetch(`/api/colaboradores/${colaboradorEditando.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -2158,9 +2020,6 @@ export default function App() {
       const lista = [...colaboradores, novoColab];
       setColaboradores(lista);
       localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(lista));
-      setDoc(doc(db, "colaboradores", novoColab.id), cleanForFirestore(novoColab)).catch((err) => {
-        console.warn("Erro ao persistir novo colaborador no Firestore:", err);
-      });
 
       fetch("/api/colaboradores", {
         method: "POST",
@@ -2216,14 +2075,8 @@ export default function App() {
 
     setColaboradores(atualizados);
     localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(atualizados));
-    const alvoAjuste = atualizados.find(c => c.id === colabAjustandoBanco.id);
-    if (alvoAjuste) {
-      setDoc(doc(db, "colaboradores", alvoAjuste.id), cleanForFirestore(alvoAjuste)).catch((err) => {
-        console.warn("Erro ao persistir ajuste de banco no Firestore:", err);
-      });
-    }
 
-    // Salvar na API
+    // Salvar na API SQLite
     fetch(`/api/colaboradores/${colabAjustandoBanco.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -2267,7 +2120,6 @@ export default function App() {
     const filtrados = colaboradores.filter((c) => c.id !== id);
     setColaboradores(filtrados);
     localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(filtrados));
-    deleteDoc(doc(db, "colaboradores", id)).catch(() => {});
 
     fetch(`/api/colaboradores/${id}`, { method: "DELETE" }).catch(() => {});
 
@@ -2286,9 +2138,6 @@ export default function App() {
 
     const colabAtualizado = atualizados.find((c) => c.id === id);
     if (colabAtualizado) {
-      setDoc(doc(db, "colaboradores", id), cleanForFirestore(colabAtualizado)).catch((err) => {
-        console.warn("Erro ao resetar senha no Firestore:", err);
-      });
       fetch(`/api/colaboradores/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -2495,10 +2344,7 @@ export default function App() {
     setColaboradores(atualizados);
     localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(atualizados));
 
-    // Persistência em tempo real no Firestore e na API Node.js
-    setDoc(doc(db, "colaboradores", colab.id), cleanForFirestore(colabAtualizado)).catch((err) => {
-      console.warn("Erro ao salvar nova senha no Firestore:", err);
-    });
+    // Persistência na API SQLite do servidor
     fetch(`/api/colaboradores/${colab.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -2537,6 +2383,12 @@ export default function App() {
     const listaAtualizada = [...(criterios.feriadosFixos || []), novoFeriado];
     const novosCriterios: CriteriosApuracao = { ...criterios, feriadosFixos: listaAtualizada };
     setCriterios(novosCriterios);
+    localStorage.setItem("ac_gestor_criterios", JSON.stringify(novosCriterios));
+    fetch("/api/criterios", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(novosCriterios),
+    }).catch(() => {});
     setNovoFeriadoDesc("");
 
     // Recalcular fechamento atual se houver
@@ -2567,6 +2419,12 @@ export default function App() {
     const listaAtualizada = (criterios.feriadosFixos || []).filter((f) => f.id !== id);
     const novosCriterios: CriteriosApuracao = { ...criterios, feriadosFixos: listaAtualizada };
     setCriterios(novosCriterios);
+    localStorage.setItem("ac_gestor_criterios", JSON.stringify(novosCriterios));
+    fetch("/api/criterios", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(novosCriterios),
+    }).catch(() => {});
 
     if (fechamentoAtual) {
       const colabAtivo = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId);
@@ -2825,17 +2683,6 @@ export default function App() {
     setSedeConfig(novaSede);
     localStorage.setItem("ac_gestor_sede", JSON.stringify(novaSede));
 
-    setDoc(
-      doc(db, "configuracoes", "sede"),
-      cleanForFirestore({
-        id: "sede",
-        ...novaSede,
-        raioMaximoMetros: novaSede.raioPermitidoMetros,
-        exigirLocalizacaoObrigatoria: Boolean(novaSede.exigirLocalizacaoObrigatoria),
-      }),
-      { merge: true }
-    ).catch(() => {});
-
     fetch("/api/sede", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -2864,17 +2711,6 @@ export default function App() {
 
     setSedeConfig(novaSede);
     localStorage.setItem("ac_gestor_sede", JSON.stringify(novaSede));
-
-    setDoc(
-      doc(db, "configuracoes", "sede"),
-      cleanForFirestore({
-        id: "sede",
-        ...novaSede,
-        raioMaximoMetros: novaSede.raioPermitidoMetros,
-        exigirLocalizacaoObrigatoria: novoValor,
-      }),
-      { merge: true }
-    ).catch(() => {});
 
     fetch("/api/sede", {
       method: "POST",
@@ -3065,20 +2901,35 @@ export default function App() {
       },
     };
 
+    deletedCompIdsRef.current.delete(novoComprovante.id);
+    pendingSyncCompIdsRef.current.add(novoComprovante.id);
+
     setComprovantes((prev) => {
-      const atualizados = [novoComprovante, ...prev];
-      localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(atualizados));
+      const atualizados = [novoComprovante, ...prev.filter((c) => c.id !== novoComprovante.id)];
+      try {
+        localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(atualizados));
+      } catch {
+        // ignore
+      }
       return atualizados;
     });
     setModalComprovanteRecente(novoComprovante);
 
-    // Persistência em nuvem
-    setDoc(doc(db, "comprovantes_ponto", novoComprovante.id), cleanForFirestore(novoComprovante)).catch(() => {});
-    fetch("/api/comprovantes", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(novoComprovante),
-    }).catch(() => {});
+    // Persistência primária no banco SQLite central do servidor (outbox sincroniza nuvem em segundo plano)
+    let apiOk = false;
+    try {
+      const r = await fetch("/api/comprovantes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(novoComprovante),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      await r.json();
+      apiOk = true;
+      pendingSyncCompIdsRef.current.delete(novoComprovante.id);
+    } catch {
+      apiOk = false;
+    }
 
     const detalheGps = temLocalizacao
       ? `${formatarDistanciaLegivel(leituraGps.distanciaMetros)} (${
@@ -3086,7 +2937,15 @@ export default function App() {
         })${leituraGps.precisaoMetros !== undefined ? ` · GPS ±${leituraGps.precisaoMetros} m` : ""}.`
       : "Localização não disponível.";
 
-    showToast("sucesso", "Ponto Registrado!", `${tipoLegivel} às ${horaStr} · ${detalheGps}`);
+    if (!apiOk) {
+      showToast(
+        "aviso",
+        "Batida salva localmente (sem conexão)",
+        `${tipoLegivel} às ${horaStr} gravada neste aparelho. Sincronize quando a conexão voltar.`
+      );
+    } else {
+      showToast("sucesso", "Ponto Registrado!", `${tipoLegivel} às ${horaStr} · ${detalheGps}`);
+    }
   };
 
   // Envio de Nova Solicitação de Ajuste / Atestado Médico
@@ -3123,7 +2982,6 @@ export default function App() {
     setSolicitacoes(atualizadas);
     localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
 
-    setDoc(doc(db, "solicitacoes_ajustes", novaSolicitacao.id), cleanForFirestore(novaSolicitacao)).catch(() => {});
     fetch("/api/solicitacoes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3138,12 +2996,13 @@ export default function App() {
 
   // Aprovação de Solicitação pelo Gestor
   const handleAprovarSolicitacao = (solic: SolicitacaoAjuste) => {
+    const dataAprovacao = new Date().toLocaleString("pt-BR");
     const atualizadas = solicitacoes.map((s) =>
       s.id === solic.id
         ? {
             ...s,
             status: "Aprovado" as const,
-            dataAprovacao: new Date().toLocaleString("pt-BR"),
+            dataAprovacao,
             aprovadoPor: "Administrador DP",
           }
         : s
@@ -3151,18 +3010,10 @@ export default function App() {
     setSolicitacoes(atualizadas);
     localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
 
-    const dadosAprovacao = {
-      ...solic,
-      status: "Aprovado",
-      dataAprovacao: new Date().toLocaleString("pt-BR"),
-      aprovadoPor: "Administrador DP",
-    };
-    setDoc(doc(db, "solicitacoes_ajustes", solic.id), cleanForFirestore(dadosAprovacao)).catch(() => {});
-
     fetch(`/api/solicitacoes/${solic.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "Aprovado", dataAprovacao: new Date().toLocaleString("pt-BR"), aprovadoPor: "Administrador DP" }),
+      body: JSON.stringify({ status: "Aprovado", dataAprovacao, aprovadoPor: "Administrador DP" }),
     }).catch(() => {});
 
     // Integração automática: ao aprovar Esquecimento de Ponto, grava também como comprovante oficial do dia
@@ -3172,14 +3023,15 @@ export default function App() {
       const colabSolic = colaboradores.find((c) => c.id === solic.colaboradorId);
       if (dataNorm && horaNorm) {
         const punchId = `COMP_MANUAL_${solic.colaboradorId}_${dataNorm.replace(/\//g, "")}_${solic.campoBatida}`;
-        const mapaNomes: Record<string, string> = {
+        const mapaNomes: Record<string, ComprovantePonto["tipoBatida"]> = {
           entrada1: "Entrada 1",
           saida1: "Saída Almoço",
           entrada2: "Retorno Almoço",
           saida2: "Saída Expediente",
         };
-        const compAprovado = {
+        const compAprovado: ComprovantePonto = {
           id: punchId,
+          nsr: comprovantesRef.current.length + 1,
           colaboradorId: solic.colaboradorId,
           colaboradorNome: solic.colaboradorNome || colabSolic?.nome || "",
           colaboradorCargo: solic.colaboradorCargo || colabSolic?.cargo || "",
@@ -3187,6 +3039,7 @@ export default function App() {
           data: dataNorm,
           hora: horaNorm,
           timestampIso: new Date().toISOString(),
+          hashSha256: `MANUAL-${punchId}`,
           origem: "Ajuste Manual (Solicitação Aprovada)",
           empresa: {
             razaoSocial: DADOS_EMPRESA_PADRAO.razaoSocial,
@@ -3194,7 +3047,21 @@ export default function App() {
             local: DADOS_EMPRESA_PADRAO.localidade,
           },
         };
-        setDoc(doc(db, "comprovantes_ponto", punchId), cleanForFirestore(compAprovado)).catch(() => {});
+        deletedCompIdsRef.current.delete(punchId);
+        setComprovantes((prev) => {
+          const prox = [compAprovado, ...prev.filter((c) => c.id !== punchId)];
+          try {
+            localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(prox));
+          } catch {
+            // ignore
+          }
+          return prox;
+        });
+        fetch("/api/comprovantes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(compAprovado),
+        }).catch(() => {});
       }
     }
 
@@ -3255,18 +3122,15 @@ export default function App() {
     setSolicitacoes(atualizadas);
     localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
 
-    const dadosRecusa = {
-      status: "Recusado",
-      motivoRecusa: motivo || "Recusado pelo gestor",
-      dataAprovacao: new Date().toLocaleString("pt-BR"),
-      aprovadoPor: "Administrador DP",
-    };
-    setDoc(doc(db, "solicitacoes_ajustes", id), cleanForFirestore(dadosRecusa), { merge: true }).catch(() => {});
-
     fetch(`/api/solicitacoes/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "Recusado", motivoRecusa: motivo || "Recusado pelo gestor" }),
+      body: JSON.stringify({
+        status: "Recusado",
+        motivoRecusa: motivo || "Recusado pelo gestor",
+        dataAprovacao: new Date().toLocaleString("pt-BR"),
+        aprovadoPor: "Administrador DP",
+      }),
     }).catch(() => {});
 
     showToast("aviso", "Solicitação Recusada", "O colaborador foi notificado sobre a recusa.");
@@ -3333,9 +3197,8 @@ export default function App() {
     showToast("sucesso", "Pontos Limpos com Sucesso!", "Registros de ponto zerados. Funcionários e saldos do banco de horas permanecem intactos.");
   };
 
-  // Carregar dados iniciais da API e LocalStorage
+  // Carregar e sincronizar dados do servidor SQLite central (boot + foco + visibilidade + polling 20s)
   useEffect(() => {
-    // 1. Tentar restaurar colaboradores do localStorage primeiro (limpando mocks antigos se existirem)
     const localColabs = localStorage.getItem("ac_gestor_colaboradores");
     if (localColabs) {
       try {
@@ -3344,59 +3207,80 @@ export default function App() {
           setColaboradores(parsed);
           setColaboradorSelecionadoId((prev) => prev || parsed[0].id);
         }
-      } catch (e) {
+      } catch {
         // ignore
       }
     }
 
-    // 2. Buscar colaboradores da API backend
-    fetch("/api/colaboradores")
-      .then((res) => res.json())
-      .then((data: Colaborador[]) => {
-        if (Array.isArray(data) && data.length > 0) {
-          const normalizados = data.map(normalizarColaborador);
-          setColaboradores((prev) => {
-            const map = new Map<string, Colaborador>();
-            normalizados.forEach((c) => map.set(c.id, c));
-            prev.forEach((c) => {
-              const base = map.get(c.id);
-              map.set(c.id, base ? { ...base, ...c } : c);
-            });
-            const combinados = Array.from(map.values());
-            localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(combinados));
-            return combinados;
-          });
-          setColaboradorSelecionadoId((prev) => prev || normalizados[0].id);
-        }
-      })
-      .catch(() => {});
+    const sincronizarTudoDoServidor = async (isBoot = false) => {
+      const agora = Date.now();
+      if (!isBoot && agora - ultimoPollServidorRef.current < 2500) return;
+      ultimoPollServidorRef.current = agora;
 
-    // 3. Buscar escalas cadastradas
-    fetch("/api/escalas")
-      .then((res) => res.json())
-      .then((data: EscalaTrabalho[]) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setEscalas(data);
-          localStorage.setItem("ac_gestor_escalas", JSON.stringify(data));
-        }
-      })
-      .catch(() => {});
+      const fetchJson = async (url: string) => {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      };
 
-    // 4. Buscar fechamentos gravados (mescla apenas se houver dados novos no servidor sem apagar histórico local/Firestore)
-    fetch("/api/fechamentos")
-      .then((res) => res.json())
-      .then((data: FechamentoArmazenado[]) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setFechamentosSalvos((prev) => {
-            const mapa = new Map<string, FechamentoArmazenado>();
-            [...data, ...prev].forEach((item) => {
-              if (item && item.id) mapa.set(item.id, item);
-            });
-            const combinados = Array.from(mapa.values());
-            localStorage.setItem("ac_gestor_fechamentos", JSON.stringify(combinados));
-            return combinados;
-          });
-          const f = data[0].fechamento;
+      const [resColabs, resEscalas, resFech, resComp, resSolic, resSede, resCrit] =
+        await Promise.allSettled([
+          fetchJson("/api/colaboradores"),
+          fetchJson("/api/escalas"),
+          fetchJson("/api/fechamentos"),
+          fetchJson("/api/comprovantes"),
+          fetchJson("/api/solicitacoes"),
+          fetchJson("/api/sede"),
+          fetchJson("/api/criterios"),
+        ]);
+
+      if (resColabs.status === "fulfilled" && Array.isArray(resColabs.value) && resColabs.value.length > 0) {
+        const normalizados = resColabs.value.map(normalizarColaborador);
+        setColaboradores((prev) => {
+          const sigPrev = prev.map((c) => `${c.id}:${c.nome}:${c.escalaId || ""}:${c.saldoAnteriorBancoMinutos}`).join("|");
+          const sigNovo = normalizados.map((c: Colaborador) => `${c.id}:${c.nome}:${c.escalaId || ""}:${c.saldoAnteriorBancoMinutos}`).join("|");
+          if (sigPrev === sigNovo && prev.length === normalizados.length) return prev;
+          try {
+            localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(normalizados));
+          } catch {
+            // ignore
+          }
+          return normalizados;
+        });
+        setColaboradorSelecionadoId((prev) => prev || normalizados[0].id);
+      }
+
+      if (resEscalas.status === "fulfilled" && Array.isArray(resEscalas.value) && resEscalas.value.length > 0) {
+        const normalizadas = resEscalas.value.map(normalizarEscala);
+        setEscalas((prev) => {
+          const sigPrev = prev.map((e) => `${e.id}:${e.nome}`).join("|");
+          const sigNovo = normalizadas.map((e: EscalaTrabalho) => `${e.id}:${e.nome}`).join("|");
+          if (sigPrev === sigNovo && prev.length === normalizadas.length) return prev;
+          try {
+            localStorage.setItem("ac_gestor_escalas", JSON.stringify(normalizadas));
+          } catch {
+            // ignore
+          }
+          return normalizadas;
+        });
+      }
+
+      if (resFech.status === "fulfilled" && Array.isArray(resFech.value)) {
+        const lista = [...resFech.value].filter((f) => f && f.fechamento);
+        lista.sort((a, b) => String(b.id).localeCompare(String(a.id)));
+        setFechamentosSalvos((prev) => {
+          const sigPrev = prev.map((f) => f.id).join("|");
+          const sigNovo = lista.map((f: FechamentoArmazenado) => f.id).join("|");
+          if (sigPrev === sigNovo && prev.length === lista.length) return prev;
+          try {
+            localStorage.setItem("ac_gestor_fechamentos", JSON.stringify(lista));
+          } catch {
+            // ignore
+          }
+          return lista;
+        });
+        if (isBoot && lista.length > 0 && !fechamentoAtualRef.current) {
+          const f = lista[0].fechamento;
           const recal = calcularFechamentoMensal(f.dias, criterios, {
             colaboradorNome: f.colaboradorNome,
             colaboradorCargo: f.colaboradorCargo,
@@ -3407,8 +3291,132 @@ export default function App() {
           });
           setFechamentoAtual(recal);
         }
-      })
-      .catch(() => {});
+      }
+
+      if (resComp.status === "fulfilled" && Array.isArray(resComp.value)) {
+        const servidorComps = resComp.value as ComprovantePonto[];
+        setComprovantes((prev) => {
+          const mapa = new Map<string, ComprovantePonto>();
+          for (const c of servidorComps) {
+            if (!c || !c.id || deletedCompIdsRef.current.has(c.id)) continue;
+            const item =
+              c.data === "03/09/2026" && (c.timestampIso?.startsWith("2026-11-03") || c.id.startsWith("COMP_179370"))
+                ? { ...c, data: "03/11/2026" }
+                : c;
+            mapa.set(item.id, item);
+          }
+          // Mantém batidas pendentes offline ainda não enviadas ao servidor
+          for (const localItem of prev) {
+            if (!localItem || !localItem.id || deletedCompIdsRef.current.has(localItem.id)) continue;
+            if (pendingSyncCompIdsRef.current.has(localItem.id)) {
+              mapa.set(localItem.id, localItem);
+            }
+          }
+          const combinados = Array.from(mapa.values());
+          const sigPrev = prev.map((c) => `${c.id}:${c.data}:${c.hora}`).join("|");
+          const sigNovo = combinados.map((c) => `${c.id}:${c.data}:${c.hora}`).join("|");
+          if (sigPrev === sigNovo && prev.length === combinados.length) return prev;
+          try {
+            localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(combinados));
+          } catch {
+            // ignore
+          }
+          return combinados;
+        });
+      }
+
+      if (resSolic.status === "fulfilled" && Array.isArray(resSolic.value)) {
+        const lista = resSolic.value as SolicitacaoAjuste[];
+        setSolicitacoes((prev) => {
+          const sigPrev = prev.map((s) => `${s.id}:${s.status}:${s.dataOcorrencia}`).join("|");
+          const sigNovo = lista.map((s) => `${s.id}:${s.status}:${s.dataOcorrencia}`).join("|");
+          if (sigPrev === sigNovo && prev.length === lista.length) return prev;
+          try {
+            localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(lista));
+          } catch {
+            // ignore
+          }
+          return lista;
+        });
+      }
+
+      if (resSede.status === "fulfilled" && resSede.value && typeof resSede.value.lat === "number") {
+        const d = resSede.value;
+        const sedeSrv: SedeEmpresaConfig = {
+          nome: d.nome || SEDE_EMPRESA_PADRAO.nome,
+          lat: d.lat,
+          lon: d.lon,
+          raioPermitidoMetros:
+            Number(d.raioMaximoMetros || d.raioPermitidoMetros) || SEDE_EMPRESA_PADRAO.raioPermitidoMetros,
+          exigirLocalizacaoObrigatoria:
+            typeof d.exigirLocalizacaoObrigatoria === "boolean" ? d.exigirLocalizacaoObrigatoria : false,
+        };
+        setSedeConfig(sedeSrv);
+        try {
+          localStorage.setItem("ac_gestor_sede", JSON.stringify(sedeSrv));
+        } catch {
+          // ignore
+        }
+        if (!sedeFormInicializadaRef.current) {
+          sedeFormInicializadaRef.current = true;
+          setSedeFormNome(sedeSrv.nome);
+          setSedeFormLat(String(sedeSrv.lat));
+          setSedeFormLon(String(sedeSrv.lon));
+          setSedeFormRaio(sedeSrv.raioPermitidoMetros);
+        }
+      }
+
+      if (resCrit.status === "fulfilled" && resCrit.value && typeof resCrit.value === "object") {
+        const parsed = resCrit.value;
+        const critSrv: CriteriosApuracao = {
+          ...CRITERIOS_PADRAO,
+          ...parsed,
+          feriadosFixos:
+            Array.isArray(parsed.feriadosFixos) && parsed.feriadosFixos.length > 0
+              ? parsed.feriadosFixos
+              : FERIADOS_FIXOS_PADRAO,
+          limiteSabadoBancoMinutos: 120,
+          percentualHESabadoExcedente: 50,
+        };
+        setCriterios((prev) => {
+          const sigPrev = JSON.stringify(prev.feriadosFixos || []);
+          const sigNovo = JSON.stringify(critSrv.feriadosFixos || []);
+          if (sigPrev === sigNovo && prev.toleranciaMinutos === critSrv.toleranciaMinutos) return prev;
+          try {
+            localStorage.setItem("ac_gestor_criterios", JSON.stringify(critSrv));
+          } catch {
+            // ignore
+          }
+          return critSrv;
+        });
+      }
+    };
+
+    void sincronizarTudoDoServidor(true);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void sincronizarTudoDoServidor(false);
+      }
+    }, 20000);
+
+    const onFocus = () => {
+      void sincronizarTudoDoServidor(false);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void sincronizarTudoDoServidor(false);
+      }
+    };
+
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, []);
 
   const gerarFechamentoExemploInicial = () => {
@@ -3694,9 +3702,6 @@ export default function App() {
     setSolicitacoes(atualizadas);
     localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
 
-    setDoc(doc(db, "solicitacoes_ajustes", novaFerias.id), cleanForFirestore(novaFerias)).catch((err) => {
-      console.warn("Erro ao salvar férias no Firestore:", err);
-    });
     fetch("/api/solicitacoes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3716,7 +3721,6 @@ export default function App() {
     const atualizadas = solicitacoes.filter((s) => s.id !== id);
     setSolicitacoes(atualizadas);
     localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
-    deleteDoc(doc(db, "solicitacoes_ajustes", id)).catch(() => {});
     fetch(`/api/solicitacoes/${id}`, { method: "DELETE" }).catch(() => {});
     showToast("aviso", "Período de Férias Removido", "Os dias voltaram a ser computados normalmente na folha.");
   };
@@ -3825,7 +3829,6 @@ export default function App() {
         setSolicitacoes(solicsAtualizadas);
         localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(solicsAtualizadas));
         for (const idRemover of idsParaRemover) {
-          deleteDoc(doc(db, "solicitacoes_ajustes", idRemover)).catch(() => {});
           fetch(`/api/solicitacoes/${idRemover}`, { method: "DELETE" }).catch(() => {});
         }
       }
@@ -3839,7 +3842,6 @@ export default function App() {
         .map((s) => s.id)
     );
     for (const idAntigo of idsAntigosDoDia) {
-      deleteDoc(doc(db, "solicitacoes_ajustes", idAntigo)).catch(() => {});
       fetch(`/api/solicitacoes/${idAntigo}`, { method: "DELETE" }).catch(() => {});
     }
 
@@ -3865,7 +3867,6 @@ export default function App() {
       setSolicitacoes(solicsAtualizadas);
       localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(solicsAtualizadas));
 
-      setDoc(doc(db, "solicitacoes_ajustes", novaFeriasDia.id), cleanForFirestore(novaFeriasDia)).catch(() => {});
       fetch("/api/solicitacoes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -3904,9 +3905,6 @@ export default function App() {
     setSolicitacoes(solicsAtualizadas);
     localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(solicsAtualizadas));
 
-    setDoc(doc(db, "solicitacoes_ajustes", novoAtestado.id), cleanForFirestore(novoAtestado)).catch((err) => {
-      console.warn("Erro ao salvar atestado no Firestore:", err);
-    });
     fetch("/api/solicitacoes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3919,11 +3917,15 @@ export default function App() {
       );
       if (compsDoDia.length > 0) {
         const compsIds = new Set(compsDoDia.map((c) => c.id));
+        compsIds.forEach((idRem) => {
+          deletedCompIdsRef.current.add(idRem);
+          pendingSyncCompIdsRef.current.delete(idRem);
+        });
         const compsRestantes = comprovantes.filter((c) => !compsIds.has(c.id));
         setComprovantes(compsRestantes);
         localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(compsRestantes));
         for (const comp of compsDoDia) {
-          deleteDoc(doc(db, "comprovantes_ponto", comp.id)).catch(() => {});
+          fetch(`/api/comprovantes/${encodeURIComponent(comp.id)}`, { method: "DELETE" }).catch(() => {});
         }
       }
     }
@@ -3978,7 +3980,6 @@ export default function App() {
         const atualizadas = [novaFerias, ...solicitacoes];
         setSolicitacoes(atualizadas);
         localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
-        setDoc(doc(db, "solicitacoes_ajustes", novaFerias.id), cleanForFirestore(novaFerias)).catch(() => {});
         fetch("/api/solicitacoes", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -4007,7 +4008,6 @@ export default function App() {
         const atualizadas = [novoAtestado, ...solicitacoes];
         setSolicitacoes(atualizadas);
         localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
-        setDoc(doc(db, "solicitacoes_ajustes", novoAtestado.id), cleanForFirestore(novoAtestado)).catch(() => {});
         fetch("/api/solicitacoes", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -4020,10 +4020,328 @@ export default function App() {
       setSolicitacoes(atualizadas);
       localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
       for (const s of ocorrenciasExatas) {
-        deleteDoc(doc(db, "solicitacoes_ajustes", s.id)).catch(() => {});
         fetch(`/api/solicitacoes/${s.id}`, { method: "DELETE" }).catch(() => {});
       }
     }
+  };
+
+  const MAPA_NOMES_BATIDA: Record<
+    "entrada1" | "saida1" | "entrada2" | "saida2" | "entrada3" | "saida3",
+    ComprovantePonto["tipoBatida"]
+  > = {
+    entrada1: "Entrada 1",
+    saida1: "Saída Almoço",
+    entrada2: "Retorno Almoço",
+    saida2: "Saída Expediente",
+    entrada3: "Entrada Noite",
+    saida3: "Saída Noite",
+  };
+
+  // Sincronização unificada de batidas de um dia (SQLite central no servidor + fila híbrida)
+  const sincronizarSlotBatida = async (
+    colab: { id: string; nome: string; cargo: string },
+    dataStr: string,
+    campo: "entrada1" | "saida1" | "entrada2" | "saida2" | "entrada3" | "saida3",
+    valorStr: string,
+    origem = "Ajuste Manual"
+  ): Promise<{ fsOk: boolean; apiOk: boolean }> => {
+    const punchId = `COMP_MANUAL_${colab.id}_${dataStr.replace(/\//g, "")}_${campo}`;
+    const horaNorm = normalizarHoraEntrada(valorStr);
+    const compsAtual = comprovantesRef.current;
+
+    const comprovantesMesmoSlot = compsAtual.filter((c) => {
+      if (c.colaboradorId !== colab.id) return false;
+      const dataNorm = normalizarDataParaDDMMYYYY(c.data || "");
+      return dataNorm === dataStr && mapearCampoParaTipoBatida(c.tipoBatida || "") === campo;
+    });
+
+    const opsApi: Promise<any>[] = [];
+
+    if (horaNorm) {
+      const idsRemover = new Set<string>();
+      for (const dup of comprovantesMesmoSlot) {
+        if (dup.id !== punchId) {
+          idsRemover.add(dup.id);
+          deletedCompIdsRef.current.add(dup.id);
+          pendingSyncCompIdsRef.current.delete(dup.id);
+          opsApi.push(
+            fetch(`/api/comprovantes/${encodeURIComponent(dup.id)}`, { method: "DELETE" }).then((r) => {
+              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+              return r.json();
+            })
+          );
+        }
+      }
+
+      const existente = compsAtual.find((c) => c.id === punchId);
+      const novoComprovante: ComprovantePonto = {
+        id: punchId,
+        nsr: existente?.nsr || compsAtual.length + 1,
+        colaboradorId: colab.id,
+        colaboradorNome: colab.nome,
+        colaboradorCargo: colab.cargo || "Colaborador",
+        tipoBatida: MAPA_NOMES_BATIDA[campo],
+        data: dataStr,
+        hora: horaNorm,
+        timestampIso: new Date().toISOString(),
+        hashSha256: existente?.hashSha256 || `MANUAL-${punchId}`,
+        origem,
+        empresa: {
+          razaoSocial: DADOS_EMPRESA_PADRAO.razaoSocial,
+          cnpj: DADOS_EMPRESA_PADRAO.cnpj,
+          local: DADOS_EMPRESA_PADRAO.localidade,
+        },
+      };
+
+      deletedCompIdsRef.current.delete(punchId);
+      pendingSyncCompIdsRef.current.add(punchId);
+
+      setComprovantes((prev) => {
+        const filtrados = prev.filter((c) => c.id !== punchId && !idsRemover.has(c.id));
+        const atualizados = [novoComprovante, ...filtrados];
+        try {
+          localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(atualizados));
+        } catch {
+          // ignore
+        }
+        return atualizados;
+      });
+
+      opsApi.push(
+        fetch("/api/comprovantes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(novoComprovante),
+        }).then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.json();
+        })
+      );
+
+      const resApi = await Promise.allSettled(opsApi);
+      const apiOk = resApi.every((r) => r.status === "fulfilled");
+      if (apiOk) {
+        pendingSyncCompIdsRef.current.delete(punchId);
+      }
+      return { fsOk: apiOk, apiOk };
+    }
+
+    // Valor vazio ou "--:--": remove batidas do slot e marca ajustes antigos de esquecimento como Substituído
+    const idsRemover = new Set<string>([punchId, ...comprovantesMesmoSlot.map((d) => d.id)]);
+    idsRemover.forEach((idRem) => {
+      deletedCompIdsRef.current.add(idRem);
+      pendingSyncCompIdsRef.current.delete(idRem);
+      opsApi.push(
+        fetch(`/api/comprovantes/${encodeURIComponent(idRem)}`, { method: "DELETE" }).then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.json();
+        })
+      );
+    });
+
+    setComprovantes((prev) => {
+      const atualizados = prev.filter((c) => !idsRemover.has(c.id));
+      try {
+        localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(atualizados));
+      } catch {
+        // ignore
+      }
+      return atualizados;
+    });
+
+    const solicsMesmoSlot = solicitacoes.filter((s) => {
+      if (s.colaboradorId !== colab.id) return false;
+      if (s.tipo !== "Esquecimento de Ponto" || s.campoBatida !== campo) return false;
+      if (String(s.status) !== "Aprovado" && String(s.status) !== "Abonado") return false;
+      return normalizarDataParaDDMMYYYY(s.dataOcorrencia || "") === dataStr;
+    });
+    if (solicsMesmoSlot.length > 0) {
+      const idsSubst = new Set(solicsMesmoSlot.map((s) => s.id));
+      setSolicitacoes((prev) => {
+        const atualizadas = prev.map((s) =>
+          idsSubst.has(s.id) ? ({ ...s, status: "Substituído" } as SolicitacaoAjuste) : s
+        );
+        try {
+          localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
+        } catch {
+          // ignore
+        }
+        return atualizadas;
+      });
+      for (const sol of solicsMesmoSlot) {
+        opsApi.push(
+          fetch(`/api/solicitacoes/${encodeURIComponent(sol.id)}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: "Substituído" }),
+          })
+        );
+      }
+    }
+
+    const resApi = await Promise.allSettled(opsApi);
+    const apiOk = resApi.every((r) => r.status === "fulfilled");
+    return { fsOk: apiOk, apiOk };
+  };
+
+  // Handler completo de salvamento do modal da Folha Visual (atualiza estado imediato + localStorage + SQLite)
+  const handleSalvarBatidasDiaFolha = async (
+    colab: { id: string; nome: string; cargo: string },
+    dataStr: string,
+    diaEditado: BatidaDia
+  ): Promise<{ ok: boolean; aviso?: string; erro?: string }> => {
+    const camposBatida = ["entrada1", "saida1", "entrada2", "saida2", "entrada3", "saida3"] as const;
+    let houveSucessoServidor = false;
+
+    for (const campo of camposBatida) {
+      const valorBruto = String(diaEditado[campo] || "").trim();
+      const { apiOk } = await sincronizarSlotBatida(
+        colab,
+        dataStr,
+        campo,
+        valorBruto,
+        "Ajuste Manual Visual"
+      );
+      if (apiOk) houveSucessoServidor = true;
+    }
+
+    if (!houveSucessoServidor) {
+      return {
+        ok: true,
+        aviso: "As batidas foram salvas neste aparelho, mas não foi possível sincronizar com o servidor agora.",
+      };
+    }
+    return { ok: true };
+  };
+
+  const handleZerarMesFolhaVisual = async (
+    colab: { id: string; nome: string; cargo: string },
+    mesNum: number,
+    anoNum: number
+  ): Promise<{ ok: boolean; erro?: string; compsRemovidos?: any[]; solicsRemovidas?: any[] }> => {
+    try {
+      const compsParaDeletar = comprovantesRef.current.filter((c) => {
+        if (c.colaboradorId !== colab.id) return false;
+        const p = normalizarDataParaDDMMYYYY(c.data || "").split("/");
+        return p.length === 3 && parseInt(p[1], 10) === mesNum && parseInt(p[2], 10) === anoNum;
+      });
+      const solicsParaDeletar = solicitacoes.filter((s) => {
+        if (s.colaboradorId !== colab.id) return false;
+        const p = normalizarDataParaDDMMYYYY(s.dataOcorrencia || "").split("/");
+        return p.length === 3 && parseInt(p[1], 10) === mesNum && parseInt(p[2], 10) === anoNum;
+      });
+
+      const idsComps = new Set(compsParaDeletar.map((c) => c.id));
+      const idsSolics = new Set(solicsParaDeletar.map((s) => s.id));
+      idsComps.forEach((idRem) => {
+        deletedCompIdsRef.current.add(idRem);
+        pendingSyncCompIdsRef.current.delete(idRem);
+      });
+
+      setComprovantes((prev) => {
+        const atualizados = prev.filter((c) => !idsComps.has(c.id));
+        try {
+          localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(atualizados));
+        } catch {
+          // ignore
+        }
+        return atualizados;
+      });
+      setSolicitacoes((prev) => {
+        const atualizadas = prev.filter((s) => !idsSolics.has(s.id));
+        try {
+          localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
+        } catch {
+          // ignore
+        }
+        return atualizadas;
+      });
+
+      await Promise.allSettled([
+        ...compsParaDeletar.map((c) => fetch(`/api/comprovantes/${encodeURIComponent(c.id)}`, { method: "DELETE" })),
+        ...solicsParaDeletar.map((s) => fetch(`/api/solicitacoes/${encodeURIComponent(s.id)}`, { method: "DELETE" })),
+      ]);
+
+      return { ok: true, compsRemovidos: compsParaDeletar, solicsRemovidas: solicsParaDeletar };
+    } catch (err: any) {
+      return { ok: false, erro: err?.message || "Erro ao zerar folha do mês." };
+    }
+  };
+
+  const handleRestaurarRegistrosLote = async (comps: any[], solics: any[]) => {
+    if (comps.length > 0) {
+      comps.forEach((c) => {
+        deletedCompIdsRef.current.delete(c.id);
+        pendingSyncCompIdsRef.current.add(c.id);
+      });
+      setComprovantes((prev) => {
+        const mapa = new Map<string, ComprovantePonto>();
+        [...comps, ...prev].forEach((c) => mapa.set(c.id, c));
+        const atualizados = Array.from(mapa.values());
+        try {
+          localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(atualizados));
+        } catch {
+          // ignore
+        }
+        return atualizados;
+      });
+    }
+    if (solics.length > 0) {
+      setSolicitacoes((prev) => {
+        const mapa = new Map<string, SolicitacaoAjuste>();
+        [...solics, ...prev].forEach((s) => mapa.set(s.id, s));
+        const atualizadas = Array.from(mapa.values());
+        try {
+          localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
+        } catch {
+          // ignore
+        }
+        return atualizadas;
+      });
+    }
+
+    await Promise.allSettled([
+      ...comps.map((c) =>
+        fetch("/api/comprovantes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(c),
+        })
+      ),
+      ...solics.map((s) =>
+        fetch("/api/solicitacoes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(s),
+        })
+      ),
+    ]);
+    comps.forEach((c) => pendingSyncCompIdsRef.current.delete(c.id));
+  };
+
+  const handleAdicionarSolicitacaoLocal = (novaSolic: SolicitacaoAjuste) => {
+    setSolicitacoes((prev) => {
+      const atualizadas = [novaSolic, ...prev.filter((s) => s.id !== novaSolic.id)];
+      try {
+        localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
+      } catch {
+        // ignore
+      }
+      return atualizadas;
+    });
+  };
+
+  const handleRemoverSolicitacoesLocal = (ids: string[]) => {
+    const idSet = new Set(ids);
+    setSolicitacoes((prev) => {
+      const atualizadas = prev.filter((s) => !idSet.has(s.id));
+      try {
+        localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(atualizadas));
+      } catch {
+        // ignore
+      }
+      return atualizadas;
+    });
   };
 
   const handleAtualizarBatidaDia = async (index: number, campo: keyof BatidaDia, valor: any) => {
@@ -4047,71 +4365,74 @@ export default function App() {
 
     setFechamentoAtual(recalculado);
 
-    // INTEGRAÇÃO: Se for um campo de batida, salva ou deleta no Firestore para sincronizar com a Folha Visual
+    // Sincroniza imediatamente apenas quando for horário completo (HH:MM) ou campo explicitamente limpo;
+    // formatos abreviados como "0800" são normalizados e salvos no onBlur.
     const camposPermitidos = ["entrada1", "saida1", "entrada2", "saida2", "entrada3", "saida3"] as const;
     if (camposPermitidos.includes(campo as any) && colab) {
-      const dataStr = novosDias[index].dataStr; // Ex: "01/10/2026"
-      const punchId = `COMP_MANUAL_${colab.id}_${dataStr.replace(/\//g, "")}_${campo}`;
-      const valorStr = typeof valor === "string" ? valor : "";
-      const horaNorm = normalizarHoraEntrada(valorStr);
-
-      const comprovantesMesmoSlot = comprovantes.filter((c) => {
-        if (c.colaboradorId !== colab.id) return false;
-        const dataNorm = normalizarDataParaDDMMYYYY(c.data || "");
-        return dataNorm === dataStr && mapearCampoParaTipoBatida(c.tipoBatida || "") === campo;
-      });
-
-      if (horaNorm) {
-        for (const dup of comprovantesMesmoSlot) {
-          if (dup.id !== punchId) {
-            deleteDoc(doc(db, "comprovantes_ponto", dup.id)).catch(() => {});
-          }
-        }
-
-        const mapaNomes: Record<string, string> = {
-          entrada1: "Entrada 1",
-          saida1: "Saída Almoço",
-          entrada2: "Retorno Almoço",
-          saida2: "Saída Expediente",
-          entrada3: "Entrada Noite",
-          saida3: "Saída Noite",
-        };
-
-        const novoComprovante = {
-          id: punchId,
-          colaboradorId: colab.id,
-          colaboradorNome: colab.nome,
-          colaboradorCargo: colab.cargo,
-          tipoBatida: mapaNomes[campo],
-          data: dataStr,
-          hora: horaNorm,
-          timestampIso: new Date().toISOString(),
-          origem: "Ajuste Manual Espelho",
-          empresa: {
-            razaoSocial: DADOS_EMPRESA_PADRAO.razaoSocial,
-            cnpj: DADOS_EMPRESA_PADRAO.cnpj,
-            local: DADOS_EMPRESA_PADRAO.localidade,
-          }
-        };
-
-        setDoc(doc(db, "comprovantes_ponto", punchId), cleanForFirestore(novoComprovante)).catch(console.warn);
-      } else if (!valorStr || valorStr.trim() === "" || valorStr.trim() === "--:--") {
-        // Se o valor for removido, deleta do Firestore (todos os registros desse dia/slot) e marca solicitações antigas como substituídas
-        deleteDoc(doc(db, "comprovantes_ponto", punchId)).catch(() => {});
-        for (const dup of comprovantesMesmoSlot) {
-          deleteDoc(doc(db, "comprovantes_ponto", dup.id)).catch(() => {});
-        }
-        const solicsMesmoSlot = solicitacoes.filter((s) => {
-          if (s.colaboradorId !== colab.id) return false;
-          if (s.tipo !== "Esquecimento de Ponto" || s.campoBatida !== campo) return false;
-          if (s.status !== "Aprovado") return false;
-          return normalizarDataParaDDMMYYYY(s.dataOcorrencia || "") === dataStr;
-        });
-        for (const sol of solicsMesmoSlot) {
-          setDoc(doc(db, "solicitacoes_ajustes", sol.id), { status: "Substituído" }, { merge: true }).catch(() => {});
-        }
+      const valorStr = typeof valor === "string" ? valor.trim() : "";
+      const ehCompletoOuVazio =
+        valorStr === "" ||
+        valorStr === "--:--" ||
+        /^\d{1,2}:\d{2}(?::\d{2})?$/.test(valorStr);
+      if (ehCompletoOuVazio) {
+        const dataStr = novosDias[index].dataStr;
+        await sincronizarSlotBatida(
+          colab,
+          dataStr,
+          campo as (typeof camposPermitidos)[number],
+          valorStr,
+          "Ajuste Manual Espelho"
+        );
       }
     }
+  };
+
+  const handleCommitBatidaEspelhoBlur = async (
+    index: number,
+    campo: "entrada1" | "saida1" | "entrada2" | "saida2" | "entrada3" | "saida3"
+  ) => {
+    celulaEditandoEspelhoRef.current = null;
+    if (!fechamentoAtual) return;
+    const dia = fechamentoAtual.dias[index];
+    if (!dia) return;
+    const colab = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId) || colaboradores[0];
+    if (!colab) return;
+
+    const valorBruto = String(dia[campo] || "").trim();
+    if (!valorBruto || valorBruto === "--:--" || valorBruto === "-") {
+      await sincronizarSlotBatida(colab, dia.dataStr, campo, "", "Ajuste Manual Espelho");
+      return;
+    }
+
+    const horaNorm = normalizarHoraEntrada(valorBruto);
+    if (!horaNorm) {
+      showToast(
+        "aviso",
+        "Horário Inválido",
+        `O valor "${valorBruto}" no dia ${dia.dataStr} não é um horário válido (ex: 08:00).`
+      );
+      return;
+    }
+
+    if (horaNorm !== valorBruto) {
+      const novosDias = [...fechamentoAtual.dias];
+      novosDias[index] = { ...novosDias[index], [campo]: horaNorm };
+      const horarioResolvidoEdit = resolverEscalaEHorarioColaborador(colab, escalas).horario;
+      setFechamentoAtual(
+        calcularFechamentoMensal(novosDias, criterios, {
+          colaboradorNome: fechamentoAtual.colaboradorNome,
+          colaboradorCargo: fechamentoAtual.colaboradorCargo,
+          colaboradorId: fechamentoAtual.colaboradorId,
+          mesAno: fechamentoAtual.mesAno,
+          salarioBase: fechamentoAtual.salarioBase,
+          saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
+          horarioNominal: horarioResolvidoEdit,
+          historicoEscalas: colab.historicoEscalas,
+          escalasCatalogo: escalas,
+        })
+      );
+    }
+    await sincronizarSlotBatida(colab, dia.dataStr, campo, horaNorm, "Ajuste Manual Espelho");
   };
 
   const handleSalvarFechamento = async () => {
@@ -4119,6 +4440,29 @@ export default function App() {
     try {
       const colab = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId);
       const horarioResolvido = colab ? resolverEscalaEHorarioColaborador(colab, escalas).horario : undefined;
+
+      // Garantir que todas as batidas preenchidas ou ajustadas na grade sejam persistidas em comprovantes_ponto
+      if (colab) {
+        const camposBatida = ["entrada1", "saida1", "entrada2", "saida2", "entrada3", "saida3"] as const;
+        for (const d of fechamentoAtual.dias) {
+          for (const campo of camposBatida) {
+            const valBruto = String(d[campo] || "").trim();
+            const horaNorm = normalizarHoraEntrada(valBruto);
+            if (horaNorm) {
+              const jaExisteIgual = comprovantesRef.current.some(
+                (c) =>
+                  c.colaboradorId === colab.id &&
+                  normalizarDataParaDDMMYYYY(c.data || "") === d.dataStr &&
+                  mapearCampoParaTipoBatida(c.tipoBatida || "") === campo &&
+                  String(c.hora || "").slice(0, 5) === horaNorm
+              );
+              if (!jaExisteIgual) {
+                await sincronizarSlotBatida(colab, d.dataStr, campo, horaNorm, "Fechamento Espelho");
+              }
+            }
+          }
+        }
+      }
 
       // Garantir que todos os dias marcados com Atestado na grade estejam persistidos em solicitacoes_ajustes
       let solicsAtualizadas = [...solicitacoes];
@@ -4182,7 +4526,6 @@ export default function App() {
         setSolicitacoes(solicsAtualizadas);
         localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(solicsAtualizadas));
         for (const novoAtest of novosAtestadosParaPersistir) {
-          setDoc(doc(db, "solicitacoes_ajustes", novoAtest.id), cleanForFirestore(novoAtest)).catch(() => {});
           fetch("/api/solicitacoes", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -4218,16 +4561,19 @@ export default function App() {
         return atualizados;
       });
 
-      setDoc(doc(db, "fechamentos", novoItem.id), cleanForFirestore(novoItem)).catch(() => {});
-
-      // Salvar na API
+      // Salvar na API SQLite do servidor (sincronizado pela fila híbrida)
       await fetch("/api/fechamentos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fechamento: fechamentoParaSalvar, imagemUrl: imagemBase64 }),
+        body: JSON.stringify({
+          id: novoItem.id,
+          dataCriacao: novoItem.dataCriacao,
+          fechamento: fechamentoParaSalvar,
+          imagemUrl: imagemBase64,
+        }),
       });
 
-      showToast("sucesso", "Fechamento Salvo!", "O fechamento mensal e todas as ocorrências/atestados foram gravados com sucesso.");
+      showToast("sucesso", "Fechamento Salvo!", "O fechamento mensal e todas as batidas/ocorrências foram gravados com sucesso.");
     } catch (err) {
       showToast("sucesso", "Fechamento Salvo", "Gravado no histórico local.");
     }
@@ -4239,7 +4585,6 @@ export default function App() {
       localStorage.setItem("ac_gestor_fechamentos", JSON.stringify(filtrados));
       return filtrados;
     });
-    deleteDoc(doc(db, "fechamentos", id)).catch(() => {});
     try {
       await fetch(`/api/fechamentos/${id}`, { method: "DELETE" });
       showToast("sucesso", "Removido", "Fechamento removido do histórico.");
@@ -4294,14 +4639,10 @@ export default function App() {
     setColaboradores(colabsAtualizados);
     localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(colabsAtualizados));
 
-    // Persistir cada colaborador atualizado no Firestore e na API
+    // Persistir cada colaborador atualizado na API SQLite
     for (const item of itens) {
       const colabMod = colabsAtualizados.find((c) => c.id === item.colaboradorId);
       if (!colabMod) continue;
-
-      setDoc(doc(db, "colaboradores", colabMod.id), cleanForFirestore(colabMod)).catch((err) => {
-        console.warn("Erro ao atualizar banco do colaborador no Firestore:", err);
-      });
 
       fetch(`/api/colaboradores/${colabMod.id}`, {
         method: "PUT",
@@ -4335,11 +4676,14 @@ export default function App() {
     });
 
     for (const fechSalvo of novosFechamentosParaSalvar) {
-      setDoc(doc(db, "fechamentos", fechSalvo.id), cleanForFirestore(fechSalvo)).catch(() => {});
       fetch("/api/fechamentos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fechamento: fechSalvo.fechamento }),
+        body: JSON.stringify({
+          id: fechSalvo.id,
+          dataCriacao: fechSalvo.dataCriacao,
+          fechamento: fechSalvo.fechamento,
+        }),
       }).catch(() => {});
     }
 
@@ -6599,6 +6943,11 @@ export default function App() {
               );
               return info.horario;
             }}
+            onSalvarBatidasDia={handleSalvarBatidasDiaFolha}
+            onZerarBatidasMes={handleZerarMesFolhaVisual}
+            onRestaurarRegistrosLote={handleRestaurarRegistrosLote}
+            onAdicionarSolicitacaoLocal={handleAdicionarSolicitacaoLocal}
+            onRemoverSolicitacoesLocal={handleRemoverSolicitacoesLocal}
             onShowToast={showToast}
             onAbrirModalFerias={(cid) => handleAbrirModalFerias(cid)}
             onAbrirModalAlterarEscala={
@@ -7909,7 +8258,11 @@ export default function App() {
                             <input
                               type="text"
                               value={d.entrada1}
+                              onFocus={() => {
+                                celulaEditandoEspelhoRef.current = { dia: d.dia, campo: "entrada1" };
+                              }}
                               onChange={(e) => handleAtualizarBatidaDia(index, "entrada1", e.target.value)}
+                              onBlur={() => handleCommitBatidaEspelhoBlur(index, "entrada1")}
                               placeholder="--:--"
                               className="w-16 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-white text-center focus:border-sky-500 focus:outline-none"
                             />
@@ -7918,7 +8271,11 @@ export default function App() {
                             <input
                               type="text"
                               value={d.saida1}
+                              onFocus={() => {
+                                celulaEditandoEspelhoRef.current = { dia: d.dia, campo: "saida1" };
+                              }}
                               onChange={(e) => handleAtualizarBatidaDia(index, "saida1", e.target.value)}
+                              onBlur={() => handleCommitBatidaEspelhoBlur(index, "saida1")}
                               placeholder="--:--"
                               className="w-16 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-white text-center focus:border-sky-500 focus:outline-none"
                             />
@@ -7927,7 +8284,11 @@ export default function App() {
                             <input
                               type="text"
                               value={d.entrada2}
+                              onFocus={() => {
+                                celulaEditandoEspelhoRef.current = { dia: d.dia, campo: "entrada2" };
+                              }}
                               onChange={(e) => handleAtualizarBatidaDia(index, "entrada2", e.target.value)}
+                              onBlur={() => handleCommitBatidaEspelhoBlur(index, "entrada2")}
                               placeholder="--:--"
                               className="w-16 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-white text-center focus:border-sky-500 focus:outline-none"
                             />
@@ -7936,7 +8297,11 @@ export default function App() {
                             <input
                               type="text"
                               value={d.saida2}
+                              onFocus={() => {
+                                celulaEditandoEspelhoRef.current = { dia: d.dia, campo: "saida2" };
+                              }}
                               onChange={(e) => handleAtualizarBatidaDia(index, "saida2", e.target.value)}
+                              onBlur={() => handleCommitBatidaEspelhoBlur(index, "saida2")}
                               placeholder="--:--"
                               className="w-16 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-white text-center focus:border-sky-500 focus:outline-none"
                             />
@@ -7945,7 +8310,11 @@ export default function App() {
                             <input
                               type="text"
                               value={d.entrada3 || ""}
+                              onFocus={() => {
+                                celulaEditandoEspelhoRef.current = { dia: d.dia, campo: "entrada3" };
+                              }}
                               onChange={(e) => handleAtualizarBatidaDia(index, "entrada3", e.target.value)}
+                              onBlur={() => handleCommitBatidaEspelhoBlur(index, "entrada3")}
                               placeholder="--:--"
                               className="w-16 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-indigo-300 text-center focus:border-indigo-500 focus:outline-none"
                             />
@@ -7954,7 +8323,11 @@ export default function App() {
                             <input
                               type="text"
                               value={d.saida3 || ""}
+                              onFocus={() => {
+                                celulaEditandoEspelhoRef.current = { dia: d.dia, campo: "saida3" };
+                              }}
                               onChange={(e) => handleAtualizarBatidaDia(index, "saida3", e.target.value)}
+                              onBlur={() => handleCommitBatidaEspelhoBlur(index, "saida3")}
                               placeholder="--:--"
                               className="w-16 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-indigo-300 text-center focus:border-indigo-500 focus:outline-none"
                             />
@@ -8645,6 +9018,12 @@ export default function App() {
                   onClick={() => {
                     const novosCriterios = { ...criterios, feriadosFixos: FERIADOS_FIXOS_PADRAO };
                     setCriterios(novosCriterios);
+                    localStorage.setItem("ac_gestor_criterios", JSON.stringify(novosCriterios));
+                    fetch("/api/criterios", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify(novosCriterios),
+                    }).catch(() => {});
                     if (fechamentoAtual) {
                       const colabFer = colaboradores.find((c) => c.id === fechamentoAtual.colaboradorId);
                       const recalculado = calcularFechamentoMensal(fechamentoAtual.dias, novosCriterios, {

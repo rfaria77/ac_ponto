@@ -788,11 +788,36 @@ export function mapearCampoParaTipoBatida(tipoBatida: string): CampoBatidaChave 
 export function normalizarHoraEntrada(valor: string): string | null {
   if (!valor || typeof valor !== "string") return null;
   const limpo = valor.trim();
-  const match = limpo.match(/^(\d{1,2}):(\d{2})$/);
-  if (!match) return null;
-  const h = parseInt(match[1], 10);
-  const m = parseInt(match[2], 10);
-  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  if (!limpo || limpo === "--:--" || limpo === "-") return null;
+
+  let h = NaN;
+  let m = NaN;
+
+  // HH:MM ou H:MM ou HH:MM:SS
+  const matchColon = limpo.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (matchColon) {
+    h = parseInt(matchColon[1], 10);
+    m = parseInt(matchColon[2], 10);
+  } else {
+    // HH.MM ou HHhMM ou HHh
+    const matchSep = limpo.match(/^(\d{1,2})[hH.,](\d{2})?$/);
+    if (matchSep) {
+      h = parseInt(matchSep[1], 10);
+      m = matchSep[2] ? parseInt(matchSep[2], 10) : 0;
+    } else if (/^\d{4}$/.test(limpo)) {
+      // HHMM (ex: 0800 -> 08:00)
+      h = parseInt(limpo.slice(0, 2), 10);
+      m = parseInt(limpo.slice(2, 4), 10);
+    } else if (/^\d{3}$/.test(limpo)) {
+      // HMM (ex: 800 -> 08:00, 930 -> 09:30)
+      h = parseInt(limpo.slice(0, 1), 10);
+      m = parseInt(limpo.slice(1, 3), 10);
+    } else {
+      return null;
+    }
+  }
+
+  if (Number.isNaN(h) || Number.isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
