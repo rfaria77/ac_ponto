@@ -647,6 +647,10 @@ export default function App() {
   }, [comprovantes]);
   const sedeFormInicializadaRef = useRef<boolean>(false);
   const ultimoPollServidorRef = useRef<number>(0);
+  const [syncStatus, setSyncStatus] = useState<"synced" | "syncing">("synced");
+  const [lastSyncTime, setLastSyncTime] = useState<string>(
+    new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+  );
 
   const [modalComprovanteRecente, setModalComprovanteRecente] = useState<ComprovantePonto | null>(null);
   const [modalMeusComprovantesAberta, setModalMeusComprovantesAberta] = useState<boolean>(false);
@@ -3216,179 +3220,186 @@ export default function App() {
       const agora = Date.now();
       if (!isBoot && agora - ultimoPollServidorRef.current < 2500) return;
       ultimoPollServidorRef.current = agora;
+      setSyncStatus("syncing");
 
-      const fetchJson = async (url: string) => {
-        const res = await fetch(url, { cache: "no-store" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      };
+      try {
+        const fetchJson = async (url: string) => {
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        };
 
-      const [resColabs, resEscalas, resFech, resComp, resSolic, resSede, resCrit] =
-        await Promise.allSettled([
-          fetchJson("/api/colaboradores"),
-          fetchJson("/api/escalas"),
-          fetchJson("/api/fechamentos"),
-          fetchJson("/api/comprovantes"),
-          fetchJson("/api/solicitacoes"),
-          fetchJson("/api/sede"),
-          fetchJson("/api/criterios"),
-        ]);
+        const [resColabs, resEscalas, resFech, resComp, resSolic, resSede, resCrit] =
+          await Promise.allSettled([
+            fetchJson("/api/colaboradores"),
+            fetchJson("/api/escalas"),
+            fetchJson("/api/fechamentos"),
+            fetchJson("/api/comprovantes"),
+            fetchJson("/api/solicitacoes"),
+            fetchJson("/api/sede"),
+            fetchJson("/api/criterios"),
+          ]);
 
-      if (resColabs.status === "fulfilled" && Array.isArray(resColabs.value) && resColabs.value.length > 0) {
-        const normalizados = resColabs.value.map(normalizarColaborador);
-        setColaboradores((prev) => {
-          const sigPrev = prev.map((c) => `${c.id}:${c.nome}:${c.escalaId || ""}:${c.saldoAnteriorBancoMinutos}`).join("|");
-          const sigNovo = normalizados.map((c: Colaborador) => `${c.id}:${c.nome}:${c.escalaId || ""}:${c.saldoAnteriorBancoMinutos}`).join("|");
-          if (sigPrev === sigNovo && prev.length === normalizados.length) return prev;
-          try {
-            localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(normalizados));
-          } catch {
-            // ignore
-          }
-          return normalizados;
-        });
-        setColaboradorSelecionadoId((prev) => prev || normalizados[0].id);
-      }
-
-      if (resEscalas.status === "fulfilled" && Array.isArray(resEscalas.value) && resEscalas.value.length > 0) {
-        const normalizadas = resEscalas.value.map(normalizarEscala);
-        setEscalas((prev) => {
-          const sigPrev = prev.map((e) => `${e.id}:${e.nome}`).join("|");
-          const sigNovo = normalizadas.map((e: EscalaTrabalho) => `${e.id}:${e.nome}`).join("|");
-          if (sigPrev === sigNovo && prev.length === normalizadas.length) return prev;
-          try {
-            localStorage.setItem("ac_gestor_escalas", JSON.stringify(normalizadas));
-          } catch {
-            // ignore
-          }
-          return normalizadas;
-        });
-      }
-
-      if (resFech.status === "fulfilled" && Array.isArray(resFech.value)) {
-        const lista = [...resFech.value].filter((f) => f && f.fechamento);
-        lista.sort((a, b) => String(b.id).localeCompare(String(a.id)));
-        setFechamentosSalvos((prev) => {
-          const sigPrev = prev.map((f) => f.id).join("|");
-          const sigNovo = lista.map((f: FechamentoArmazenado) => f.id).join("|");
-          if (sigPrev === sigNovo && prev.length === lista.length) return prev;
-          try {
-            localStorage.setItem("ac_gestor_fechamentos", JSON.stringify(lista));
-          } catch {
-            // ignore
-          }
-          return lista;
-        });
-        if (isBoot && lista.length > 0 && !fechamentoAtualRef.current) {
-          const f = lista[0].fechamento;
-          const recal = calcularFechamentoMensal(f.dias, criterios, {
-            colaboradorNome: f.colaboradorNome,
-            colaboradorCargo: f.colaboradorCargo,
-            colaboradorId: f.colaboradorId,
-            mesAno: f.mesAno,
-            salarioBase: f.salarioBase,
-            saldoAnteriorBancoMinutos: f.saldoAnteriorBancoMinutos,
-          });
-          setFechamentoAtual(recal);
-        }
-      }
-
-      if (resComp.status === "fulfilled" && Array.isArray(resComp.value)) {
-        const servidorComps = resComp.value as ComprovantePonto[];
-        setComprovantes((prev) => {
-          const mapa = new Map<string, ComprovantePonto>();
-          for (const c of servidorComps) {
-            if (!c || !c.id || deletedCompIdsRef.current.has(c.id)) continue;
-            const item =
-              c.data === "03/09/2026" && (c.timestampIso?.startsWith("2026-11-03") || c.id.startsWith("COMP_179370"))
-                ? { ...c, data: "03/11/2026" }
-                : c;
-            mapa.set(item.id, item);
-          }
-          // Mantém batidas pendentes offline ainda não enviadas ao servidor
-          for (const localItem of prev) {
-            if (!localItem || !localItem.id || deletedCompIdsRef.current.has(localItem.id)) continue;
-            if (pendingSyncCompIdsRef.current.has(localItem.id)) {
-              mapa.set(localItem.id, localItem);
+        if (resColabs.status === "fulfilled" && Array.isArray(resColabs.value) && resColabs.value.length > 0) {
+          const normalizados = resColabs.value.map(normalizarColaborador);
+          setColaboradores((prev) => {
+            const sigPrev = prev.map((c) => `${c.id}:${c.nome}:${c.escalaId || ""}:${c.saldoAnteriorBancoMinutos}`).join("|");
+            const sigNovo = normalizados.map((c: Colaborador) => `${c.id}:${c.nome}:${c.escalaId || ""}:${c.saldoAnteriorBancoMinutos}`).join("|");
+            if (sigPrev === sigNovo && prev.length === normalizados.length) return prev;
+            try {
+              localStorage.setItem("ac_gestor_colaboradores", JSON.stringify(normalizados));
+            } catch {
+              // ignore
             }
-          }
-          const combinados = Array.from(mapa.values());
-          const sigPrev = prev.map((c) => `${c.id}:${c.data}:${c.hora}`).join("|");
-          const sigNovo = combinados.map((c) => `${c.id}:${c.data}:${c.hora}`).join("|");
-          if (sigPrev === sigNovo && prev.length === combinados.length) return prev;
-          try {
-            localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(combinados));
-          } catch {
-            // ignore
-          }
-          return combinados;
-        });
-      }
-
-      if (resSolic.status === "fulfilled" && Array.isArray(resSolic.value)) {
-        const lista = resSolic.value as SolicitacaoAjuste[];
-        setSolicitacoes((prev) => {
-          const sigPrev = prev.map((s) => `${s.id}:${s.status}:${s.dataOcorrencia}`).join("|");
-          const sigNovo = lista.map((s) => `${s.id}:${s.status}:${s.dataOcorrencia}`).join("|");
-          if (sigPrev === sigNovo && prev.length === lista.length) return prev;
-          try {
-            localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(lista));
-          } catch {
-            // ignore
-          }
-          return lista;
-        });
-      }
-
-      if (resSede.status === "fulfilled" && resSede.value && typeof resSede.value.lat === "number") {
-        const d = resSede.value;
-        const sedeSrv: SedeEmpresaConfig = {
-          nome: d.nome || SEDE_EMPRESA_PADRAO.nome,
-          lat: d.lat,
-          lon: d.lon,
-          raioPermitidoMetros:
-            Number(d.raioMaximoMetros || d.raioPermitidoMetros) || SEDE_EMPRESA_PADRAO.raioPermitidoMetros,
-          exigirLocalizacaoObrigatoria:
-            typeof d.exigirLocalizacaoObrigatoria === "boolean" ? d.exigirLocalizacaoObrigatoria : false,
-        };
-        setSedeConfig(sedeSrv);
-        try {
-          localStorage.setItem("ac_gestor_sede", JSON.stringify(sedeSrv));
-        } catch {
-          // ignore
+            return normalizados;
+          });
+          setColaboradorSelecionadoId((prev) => prev || normalizados[0].id);
         }
-        if (!sedeFormInicializadaRef.current) {
-          sedeFormInicializadaRef.current = true;
-          setSedeFormNome(sedeSrv.nome);
-          setSedeFormLat(String(sedeSrv.lat));
-          setSedeFormLon(String(sedeSrv.lon));
-          setSedeFormRaio(sedeSrv.raioPermitidoMetros);
-        }
-      }
 
-      if (resCrit.status === "fulfilled" && resCrit.value && typeof resCrit.value === "object") {
-        const parsed = resCrit.value;
-        const critSrv: CriteriosApuracao = {
-          ...CRITERIOS_PADRAO,
-          ...parsed,
-          feriadosFixos:
-            Array.isArray(parsed.feriadosFixos) && parsed.feriadosFixos.length > 0
-              ? parsed.feriadosFixos
-              : FERIADOS_FIXOS_PADRAO,
-          limiteSabadoBancoMinutos: 120,
-          percentualHESabadoExcedente: 50,
-        };
-        setCriterios((prev) => {
-          const sigPrev = JSON.stringify(prev.feriadosFixos || []);
-          const sigNovo = JSON.stringify(critSrv.feriadosFixos || []);
-          if (sigPrev === sigNovo && prev.toleranciaMinutos === critSrv.toleranciaMinutos) return prev;
+        if (resEscalas.status === "fulfilled" && Array.isArray(resEscalas.value) && resEscalas.value.length > 0) {
+          const normalizadas = resEscalas.value.map(normalizarEscala);
+          setEscalas((prev) => {
+            const sigPrev = prev.map((e) => `${e.id}:${e.nome}`).join("|");
+            const sigNovo = normalizadas.map((e: EscalaTrabalho) => `${e.id}:${e.nome}`).join("|");
+            if (sigPrev === sigNovo && prev.length === normalizadas.length) return prev;
+            try {
+              localStorage.setItem("ac_gestor_escalas", JSON.stringify(normalizadas));
+            } catch {
+              // ignore
+            }
+            return normalizadas;
+          });
+        }
+
+        if (resFech.status === "fulfilled" && Array.isArray(resFech.value)) {
+          const lista = [...resFech.value].filter((f) => f && f.fechamento);
+          lista.sort((a, b) => String(b.id).localeCompare(String(a.id)));
+          setFechamentosSalvos((prev) => {
+            const sigPrev = prev.map((f) => f.id).join("|");
+            const sigNovo = lista.map((f: FechamentoArmazenado) => f.id).join("|");
+            if (sigPrev === sigNovo && prev.length === lista.length) return prev;
+            try {
+              localStorage.setItem("ac_gestor_fechamentos", JSON.stringify(lista));
+            } catch {
+              // ignore
+            }
+            return lista;
+          });
+          if (isBoot && lista.length > 0 && !fechamentoAtualRef.current) {
+            const f = lista[0].fechamento;
+            const recal = calcularFechamentoMensal(f.dias, criterios, {
+              colaboradorNome: f.colaboradorNome,
+              colaboradorCargo: f.colaboradorCargo,
+              colaboradorId: f.colaboradorId,
+              mesAno: f.mesAno,
+              salarioBase: f.salarioBase,
+              saldoAnteriorBancoMinutos: f.saldoAnteriorBancoMinutos,
+            });
+            setFechamentoAtual(recal);
+          }
+        }
+
+        if (resComp.status === "fulfilled" && Array.isArray(resComp.value)) {
+          const servidorComps = resComp.value as ComprovantePonto[];
+          setComprovantes((prev) => {
+            const mapa = new Map<string, ComprovantePonto>();
+            for (const c of servidorComps) {
+              if (!c || !c.id || deletedCompIdsRef.current.has(c.id)) continue;
+              const item =
+                c.data === "03/09/2026" && (c.timestampIso?.startsWith("2026-11-03") || c.id.startsWith("COMP_179370"))
+                  ? { ...c, data: "03/11/2026" }
+                  : c;
+              mapa.set(item.id, item);
+            }
+            for (const localItem of prev) {
+              if (!localItem || !localItem.id || deletedCompIdsRef.current.has(localItem.id)) continue;
+              if (pendingSyncCompIdsRef.current.has(localItem.id)) {
+                mapa.set(localItem.id, localItem);
+              }
+            }
+            const combinados = Array.from(mapa.values());
+            const sigPrev = prev.map((c) => `${c.id}:${c.data}:${c.hora}`).join("|");
+            const sigNovo = combinados.map((c) => `${c.id}:${c.data}:${c.hora}`).join("|");
+            if (sigPrev === sigNovo && prev.length === combinados.length) return prev;
+            try {
+              localStorage.setItem("ac_gestor_comprovantes", JSON.stringify(combinados));
+            } catch {
+              // ignore
+            }
+            return combinados;
+          });
+        }
+
+        if (resSolic.status === "fulfilled" && Array.isArray(resSolic.value)) {
+          const lista = resSolic.value as SolicitacaoAjuste[];
+          setSolicitacoes((prev) => {
+            const sigPrev = prev.map((s) => `${s.id}:${s.status}:${s.dataOcorrencia}`).join("|");
+            const sigNovo = lista.map((s) => `${s.id}:${s.status}:${s.dataOcorrencia}`).join("|");
+            if (sigPrev === sigNovo && prev.length === lista.length) return prev;
+            try {
+              localStorage.setItem("ac_gestor_solicitacoes", JSON.stringify(lista));
+            } catch {
+              // ignore
+            }
+            return lista;
+          });
+        }
+
+        if (resSede.status === "fulfilled" && resSede.value && typeof resSede.value.lat === "number") {
+          const d = resSede.value;
+          const sedeSrv: SedeEmpresaConfig = {
+            nome: d.nome || SEDE_EMPRESA_PADRAO.nome,
+            lat: d.lat,
+            lon: d.lon,
+            raioPermitidoMetros:
+              Number(d.raioMaximoMetros || d.raioPermitidoMetros) || SEDE_EMPRESA_PADRAO.raioPermitidoMetros,
+            exigirLocalizacaoObrigatoria:
+              typeof d.exigirLocalizacaoObrigatoria === "boolean" ? d.exigirLocalizacaoObrigatoria : false,
+          };
+          setSedeConfig(sedeSrv);
           try {
-            localStorage.setItem("ac_gestor_criterios", JSON.stringify(critSrv));
+            localStorage.setItem("ac_gestor_sede", JSON.stringify(sedeSrv));
           } catch {
             // ignore
           }
-          return critSrv;
-        });
+          if (!sedeFormInicializadaRef.current) {
+            sedeFormInicializadaRef.current = true;
+            setSedeFormNome(sedeSrv.nome);
+            setSedeFormLat(String(sedeSrv.lat));
+            setSedeFormLon(String(sedeSrv.lon));
+            setSedeFormRaio(sedeSrv.raioPermitidoMetros);
+          }
+        }
+
+        if (resCrit.status === "fulfilled" && resCrit.value && typeof resCrit.value === "object") {
+          const parsed = resCrit.value;
+          const critSrv: CriteriosApuracao = {
+            ...CRITERIOS_PADRAO,
+            ...parsed,
+            feriadosFixos:
+              Array.isArray(parsed.feriadosFixos) && parsed.feriadosFixos.length > 0
+                ? parsed.feriadosFixos
+                : FERIADOS_FIXOS_PADRAO,
+            limiteSabadoBancoMinutos: 120,
+            percentualHESabadoExcedente: 50,
+          };
+          setCriterios((prev) => {
+            const sigPrev = JSON.stringify(prev.feriadosFixos || []);
+            const sigNovo = JSON.stringify(critSrv.feriadosFixos || []);
+            if (sigPrev === sigNovo && prev.toleranciaMinutos === critSrv.toleranciaMinutos) return prev;
+            try {
+              localStorage.setItem("ac_gestor_criterios", JSON.stringify(critSrv));
+            } catch {
+              // ignore
+            }
+            return critSrv;
+          });
+        }
+      } catch {
+        // ignore network error during polling
+      } finally {
+        setSyncStatus("synced");
+        setLastSyncTime(new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
       }
     };
 
@@ -6161,6 +6172,13 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2.5">
+              <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300">
+                <span className={`w-2 h-2 rounded-full ${syncStatus === "syncing" ? "bg-amber-400 animate-ping" : "bg-emerald-400 animate-pulse"}`}></span>
+                <span className="font-semibold text-slate-200">
+                  {syncStatus === "syncing" ? "Sincronizando..." : `Sincronizado (${lastSyncTime})`}
+                </span>
+              </div>
+
               <button
                 type="button"
                 onClick={async () => {
@@ -6215,20 +6233,28 @@ export default function App() {
               </h2>
             </div>
 
-            <button
-              type="button"
-              onClick={handleToggleExigirLocalizacaoObrigatoria}
-              title={
-                sedeConfig.exigirLocalizacaoObrigatoria
-                  ? "Solicitação obrigatória de localização está HABILITADA. Clique para desabilitar."
-                  : "Solicitação obrigatória de localização está DESABILITADA. Clique para habilitar."
-              }
-              className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
-                sedeConfig.exigirLocalizacaoObrigatoria
-                  ? "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300 shadow-sm shadow-emerald-500/10"
-                  : "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300"
-              }`}
-            >
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 shadow-sm">
+                <span className={`w-2 h-2 rounded-full ${syncStatus === "syncing" ? "bg-amber-400 animate-ping" : "bg-emerald-400 animate-pulse"}`}></span>
+                <span className="font-semibold text-slate-200">
+                  {syncStatus === "syncing" ? "Sincronizando..." : `Sincronizado (${lastSyncTime})`}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleToggleExigirLocalizacaoObrigatoria}
+                title={
+                  sedeConfig.exigirLocalizacaoObrigatoria
+                    ? "Solicitação obrigatória de localização está HABILITADA. Clique para desabilitar."
+                    : "Solicitação obrigatória de localização está DESABILITADA. Clique para habilitar."
+                }
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
+                  sedeConfig.exigirLocalizacaoObrigatoria
+                    ? "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300 shadow-sm shadow-emerald-500/10"
+                    : "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300"
+                }`}
+              >
               {sedeConfig.exigirLocalizacaoObrigatoria ? (
                 <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               ) : (
@@ -6238,6 +6264,7 @@ export default function App() {
                 GPS Obrigatório: {sedeConfig.exigirLocalizacaoObrigatoria ? "Habilitado" : "Desabilitado"}
               </span>
             </button>
+            </div>
 
             {/* Abas Rápidas de navegação direta */}
             <div className="flex items-center gap-1.5 overflow-x-auto text-xs py-1">
