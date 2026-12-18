@@ -647,6 +647,7 @@ export default function App() {
   }, [comprovantes]);
   const sedeFormInicializadaRef = useRef<boolean>(false);
   const ultimoPollServidorRef = useRef<number>(0);
+  const sincronizarRef = useRef<() => void>(() => {});
   const [syncStatus, setSyncStatus] = useState<"synced" | "syncing">("synced");
   const [lastSyncTime, setLastSyncTime] = useState<string>(
     new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
@@ -3401,6 +3402,10 @@ export default function App() {
         setSyncStatus("synced");
         setLastSyncTime(new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
       }
+    };
+
+    sincronizarRef.current = () => {
+      void sincronizarTudoDoServidor(true);
     };
 
     void sincronizarTudoDoServidor(true);
@@ -6172,12 +6177,20 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2.5">
-              <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300">
-                <span className={`w-2 h-2 rounded-full ${syncStatus === "syncing" ? "bg-amber-400 animate-ping" : "bg-emerald-400 animate-pulse"}`}></span>
+              <button
+                type="button"
+                onClick={() => {
+                  sincronizarRef.current();
+                  showToast("sucesso", "Sincronização Forçada", "Dados atualizados com o servidor central.");
+                }}
+                className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 shadow-sm cursor-pointer transition-all"
+                title="Clique para forçar sincronização imediata com o servidor"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${syncStatus === "syncing" ? "animate-spin" : ""}`} />
                 <span className="font-semibold text-slate-200">
                   {syncStatus === "syncing" ? "Sincronizando..." : `Sincronizado (${lastSyncTime})`}
                 </span>
-              </div>
+              </button>
 
               <button
                 type="button"
@@ -6234,12 +6247,20 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2.5 flex-wrap">
-              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 shadow-sm">
-                <span className={`w-2 h-2 rounded-full ${syncStatus === "syncing" ? "bg-amber-400 animate-ping" : "bg-emerald-400 animate-pulse"}`}></span>
+              <button
+                type="button"
+                onClick={() => {
+                  sincronizarRef.current();
+                  showToast("sucesso", "Sincronização Forçada", "Dados atualizados com o servidor central.");
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 shadow-sm cursor-pointer transition-all"
+                title="Clique para forçar sincronização imediata com o servidor"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${syncStatus === "syncing" ? "animate-spin" : ""}`} />
                 <span className="font-semibold text-slate-200">
                   {syncStatus === "syncing" ? "Sincronizando..." : `Sincronizado (${lastSyncTime})`}
                 </span>
-              </div>
+              </button>
 
               <button
                 type="button"
