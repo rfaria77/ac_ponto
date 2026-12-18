@@ -624,6 +624,10 @@ async function inicializarDadosFirestore() {
   }
 }
 void inicializarDadosFirestore();
+const pullIntervalHandle = setInterval(() => {
+  void inicializarDadosFirestore();
+}, 10_000);
+pullIntervalHandle.unref?.();
 
 // ==================== ROTAS DA API (SQLITE PRIMÁRIO) ====================
 
