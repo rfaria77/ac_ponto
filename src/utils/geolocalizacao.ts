@@ -240,33 +240,10 @@ export function capturarGeolocalizacaoTempoReal(
     }
 
     let finalizado = false;
-    let watchIdAtivo: number | null = null;
-    let watchTimer: ReturnType<typeof setTimeout> | null = null;
-    let masterTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const limparTimersEWatch = () => {
-      if (masterTimer !== null) {
-        clearTimeout(masterTimer);
-        masterTimer = null;
-      }
-      if (watchTimer !== null) {
-        clearTimeout(watchTimer);
-        watchTimer = null;
-      }
-      if (watchIdAtivo !== null) {
-        try {
-          navigator.geolocation.clearWatch(watchIdAtivo);
-        } catch {
-          // ignore
-        }
-        watchIdAtivo = null;
-      }
-    };
 
     const finalizarComSucesso = (position: GeolocationPosition) => {
       if (finalizado) return;
       finalizado = true;
-      limparTimersEWatch();
 
       const capturaMomento = new Date();
       const capturaHora = capturaMomento.toLocaleTimeString("pt-BR", {
@@ -310,10 +287,9 @@ export function capturarGeolocalizacaoTempoReal(
       });
     };
 
-    const finalizarComErro = (error: GeolocationPositionError | { code: number }) => {
+    const finalizarComErro = (error: GeolocationPositionError) => {
       if (finalizado) return;
       finalizado = true;
-      limparTimersEWatch();
 
       const erroMomento = new Date();
       const erroHora = erroMomento.toLocaleTimeString("pt-BR", {
@@ -324,15 +300,15 @@ export function capturarGeolocalizacaoTempoReal(
 
       let codigoErro: CodigoErroGps = "POSITION_UNAVAILABLE";
       let erroMensagem = "Não foi possível capturar a localização GPS.";
-      if (error.code === 1) {
+      if (error.code === error.PERMISSION_DENIED) {
         codigoErro = "PERMISSION_DENIED";
         erroMensagem = isDispositivoIOS()
           ? "Localização não autorizada no iPhone. Libere em Ajustes do Site (aA) ou em Ajustes > Privacidade > Serviços de Localização > Sites do Safari."
           : "Autorização de GPS negada. Libere a localização nas configurações do navegador para registrar o ponto.";
-      } else if (error.code === 2) {
+      } else if (error.code === error.POSITION_UNAVAILABLE) {
         codigoErro = "POSITION_UNAVAILABLE";
         erroMensagem = "Sinal GPS indisponível no dispositivo neste momento. Ative a localização do aparelho e tente novamente.";
-      } else if (error.code === 3) {
+      } else if (error.code === error.TIMEOUT) {
         codigoErro = "TIMEOUT";
         erroMensagem = "Tempo esgotado ao aguardar o sinal de satélite GPS. Tente novamente.";
       }
@@ -352,25 +328,11 @@ export function capturarGeolocalizacaoTempoReal(
       });
     };
 
-    const orcamentoTotal = Math.max(2500, timeoutMs);
-    const inicioCaptura = Date.now();
-    masterTimer = setTimeout(() => {
-      finalizarComErro({ code: 3 });
-    }, orcamentoTotal + 400);
-
-    const timeoutAltaPrecisao = Math.max(2000, Math.round(orcamentoTotal * 0.55));
-
     // Chamada síncrona imediata para disparar o prompt nativo dentro do gesto de clique (essencial no iOS)
     navigator.geolocation.getCurrentPosition(
       finalizarComSucesso,
       (error) => {
-        if (finalizado) return;
         if (error.code === error.PERMISSION_DENIED) {
-          finalizarComErro(error);
-          return;
-        }
-        const restante1 = orcamentoTotal - (Date.now() - inicioCaptura);
-        if (restante1 <= 400) {
           finalizarComErro(error);
           return;
         }
@@ -378,45 +340,56 @@ export function capturarGeolocalizacaoTempoReal(
         navigator.geolocation.getCurrentPosition(
           finalizarComSucesso,
           (fallbackError) => {
-            if (finalizado) return;
             if (fallbackError.code === fallbackError.PERMISSION_DENIED) {
               finalizarComErro(fallbackError);
               return;
             }
-            const restante2 = orcamentoTotal - (Date.now() - inicioCaptura);
-            if (restante2 <= 400) {
+            // Última tentativa com watchPosition curto (aquece o chip GPS no iOS)
+            let watchId: number | null = null;
+            const timer = setTimeout(() => {
+              if (watchId !== null) {
+                navigator.geolocation.clearWatch(watchId);
+              }
               finalizarComErro(fallbackError);
-              return;
-            }
-            // Última tentativa com watchPosition curto dentro do prazo restante
-            watchTimer = setTimeout(() => {
-              finalizarComErro(fallbackError);
-            }, restante2);
+            }, Math.min(timeoutMs, 3500));
 
             try {
-              watchIdAtivo = navigator.geolocation.watchPosition(
-                finalizarComSucesso,
-                finalizarComErro,
+              watchId = navigator.geolocation.watchPosition(
+                (pos) => {
+                  clearTimeout(timer);
+                  if (watchId !== null) {
+                    navigator.geolocation.clearWatch(watchId);
+                  }
+                  finalizarComSucesso(pos);
+                },
+                (watchErr) => {
+                  clearTimeout(timer);
+                  if (watchId !== null) {
+                    navigator.geolocation.clearWatch(watchId);
+                  }
+                  finalizarComErro(watchErr);
+                },
                 {
                   enableHighAccuracy: false,
-                  maximumAge: 60000,
+                  maximumAge: 30000,
                 }
               );
             } catch {
+              clearTimeout(timer);
               finalizarComErro(fallbackError);
             }
           },
           {
             enableHighAccuracy: false,
-            timeout: Math.max(1200, Math.round(restante1 * 0.65)),
-            maximumAge: 60000,
+            timeout: Math.min(timeoutMs, 5000),
+            maximumAge: 30000,
           }
         );
       },
       {
         enableHighAccuracy: true,
-        timeout: timeoutAltaPrecisao,
-        maximumAge: 15000,
+        timeout: timeoutMs,
+        maximumAge: 0,
       }
     );
   });

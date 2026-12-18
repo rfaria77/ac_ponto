@@ -44,6 +44,8 @@ import {
   obterResumoEscalasNoMes,
   resolverHorarioParaData,
 } from "../lib/calculosPonto";
+import { db, cleanForFirestore } from "../lib/firebaseClient";
+import { collection, doc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
 import jsPDF from "jspdf";
 
 export interface ColaboradorVisual {
@@ -70,19 +72,6 @@ interface PainelFolhaVisualProps {
   solicitacoes: any[];
   userRole?: "admin" | "funcionario" | "escolha";
   resolverHorarioColab?: (colab: ColaboradorVisual) => any;
-  onSalvarBatidasDia?: (
-    colab: ColaboradorVisual,
-    dataStr: string,
-    diaEditado: BatidaDia
-  ) => Promise<{ ok: boolean; aviso?: string; erro?: string }>;
-  onZerarBatidasMes?: (
-    colab: ColaboradorVisual,
-    mes: number,
-    ano: number
-  ) => Promise<{ ok: boolean; erro?: string; compsRemovidos?: any[]; solicsRemovidas?: any[] }>;
-  onRestaurarRegistrosLote?: (comps: any[], solics: any[]) => Promise<void>;
-  onAdicionarSolicitacaoLocal?: (solic: any) => void;
-  onRemoverSolicitacoesLocal?: (ids: string[]) => void;
   onShowToast?: (tipo: "sucesso" | "erro" | "aviso", titulo: string, msg: string, acao?: { rotulo: string; onClick: () => void }) => void;
   onAbrirModalFerias?: (colaboradorId: string) => void;
   onAbrirModalAlterarEscala?: (colaboradorId: string) => void;
@@ -98,11 +87,6 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
   solicitacoes,
   userRole,
   resolverHorarioColab,
-  onSalvarBatidasDia,
-  onZerarBatidasMes,
-  onRestaurarRegistrosLote,
-  onAdicionarSolicitacaoLocal,
-  onRemoverSolicitacoesLocal,
   onShowToast,
   onAbrirModalFerias,
   onAbrirModalAlterarEscala,
@@ -139,7 +123,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
   const diasFolha = useMemo(() => {
     if (!colaboradorAtual) return [];
     const base = gerarDiasMes(ano, mes, criterios.feriadosFixos);
-    return sincronizarBatidasComDias(
+    const sincronizados = sincronizarBatidasComDias(
       base,
       comprovantes,
       solicitacoes,
@@ -147,25 +131,19 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       mes,
       ano
     );
-  }, [colaboradorAtual?.id, ano, mes, solicitacoes, comprovantes, criterios]);
 
-  useEffect(() => {
-    if (!colaboradorAtual || diasFolha.length === 0) return;
-    try {
-      const chaveStorage = `folha_visual_${colaboradorAtual.id}_${ano}_${mes}`;
-      localStorage.setItem(chaveStorage, JSON.stringify(diasFolha));
-    } catch {
-      // ignora erro de quota do localStorage
-    }
-  }, [colaboradorAtual?.id, ano, mes, diasFolha]);
+    // Salva no localStorage para cache rápido
+    const chaveStorage = `folha_visual_${colaboradorAtual.id}_${ano}_${mes}`;
+    localStorage.setItem(chaveStorage, JSON.stringify(sincronizados));
+    
+    return sincronizados;
+  }, [colaboradorAtual?.id, ano, mes, solicitacoes, comprovantes, criterios]);
 
   const [celulaAtualizada, setCelulaAtualizada] = useState<{ dia: number; campo: string } | null>(null);
   const [ultimoRegistroTempoReal, setUltimoRegistroTempoReal] = useState<string | null>(null);
   const [totalBatidasRecebidas, setTotalBatidasRecebidas] = useState<number>(0);
   const [modalEdicaoAberta, setModalEdicaoAberta] = useState<boolean>(false);
   const [diaEditando, setDiaEditando] = useState<BatidaDia | null>(null);
-  const [salvandoEdicao, setSalvandoEdicao] = useState<boolean>(false);
-  const [erroEdicaoModal, setErroEdicaoModal] = useState<string | null>(null);
 
   // Estados para Lançamento Rápido de Atestado Médico
   const [modalAtestadoAberta, setModalAtestadoAberta] = useState<boolean>(false);
@@ -283,207 +261,197 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
   // Zerar todas as batidas da folha do mês atual
   const handleZerarBatidasMes = async () => {
     if (!colaboradorAtual) return;
+    
+    // 1. Deleta batidas (comprovantes) do Firestore para este mês
+    const compsParaDeletar = comprovantes.filter(c => {
+      if (c.colaboradorId !== colaboradorAtual.id) return false;
+      const data = c.data || "";
+      let mesC = 0, anoC = 0;
+      if (data.includes("/")) {
+        const p = data.split("/");
+        mesC = parseInt(p[1], 10);
+        anoC = parseInt(p[2], 10);
+      } else if (data.includes("-")) {
+        const p = data.split("-");
+        if (p[0].length === 4) { // YYYY-MM-DD
+          mesC = parseInt(p[1], 10);
+          anoC = parseInt(p[0], 10);
+        } else { // DD-MM-YYYY
+          mesC = parseInt(p[1], 10);
+          anoC = parseInt(p[2], 10);
+        }
+      }
+      return mesC === mes && anoC === ano;
+    });
 
-    if (onZerarBatidasMes) {
-      const res = await onZerarBatidasMes(colaboradorAtual, mes, ano);
-      try {
-        localStorage.removeItem(`folha_visual_${colaboradorAtual.id}_${ano}_${mes}`);
-      } catch {
-        // ignore
+    const promessasDelecao: Promise<void>[] = [];
+    for (const c of compsParaDeletar) {
+      promessasDelecao.push(deleteDoc(doc(db, "comprovantes_ponto", c.id)));
+    }
+
+    // 2. Deleta atestados (solicitacoes) do Firestore para este mês
+    const solicsParaDeletar = solicitacoes.filter(s => {
+      if (s.colaboradorId !== colaboradorAtual.id) return false;
+      const data = s.dataOcorrencia || "";
+      let mesS = 0, anoS = 0;
+      if (data.includes("/")) {
+        const p = data.split("/");
+        mesS = parseInt(p[1], 10);
+        anoS = parseInt(p[2], 10);
+      } else if (data.includes("-")) {
+        const p = data.split("-");
+        if (p[0].length === 4) { // YYYY-MM-DD
+          mesS = parseInt(p[1], 10);
+          anoS = parseInt(p[0], 10);
+        } else { // DD-MM-YYYY
+          mesS = parseInt(p[1], 10);
+          anoS = parseInt(p[2], 10);
+        }
       }
-      if (!res.ok) {
-        onShowToast?.("erro", "Erro ao Zerar Folha", res.erro || "Não foi possível zerar os registros do mês.");
-        return;
-      }
-      onShowToast?.("sucesso", "Folha Zerada", "Todos os dados do mês foram removidos.", {
+      return mesS === mes && anoS === ano;
+    });
+
+    for (const s of solicsParaDeletar) {
+      promessasDelecao.push(deleteDoc(doc(db, "solicitacoes_ajustes", s.id)));
+    }
+
+    // 3. Deleta o documento de cache da folha (limpeza completa do banco)
+    promessasDelecao.push(deleteDoc(doc(db, "folhas_ponto", `${colaboradorAtual.id}_${ano}_${mes}`)));
+
+    // Executa todas as deleções
+    await Promise.all(promessasDelecao).catch(console.warn);
+
+    // Limpa localStorage local
+    const chaveStorage = `folha_visual_${colaboradorAtual.id}_${ano}_${mes}`;
+    localStorage.removeItem(chaveStorage);
+    
+    if (onShowToast) {
+      onShowToast("sucesso", "Folha Zerada", "Todos os dados do mês foram removidos do banco de dados.", {
         rotulo: "Desfazer",
         onClick: async () => {
-          if (onRestaurarRegistrosLote) {
-            await onRestaurarRegistrosLote(res.compsRemovidos || [], res.solicsRemovidas || []);
+          // Restaura batidas
+          for (const c of compsParaDeletar) {
+            await setDoc(doc(db, "comprovantes_ponto", c.id), cleanForFirestore(c)).catch(() => {});
           }
-        },
+          // Restaura atestados
+          for (const s of solicsParaDeletar) {
+            await setDoc(doc(db, "solicitacoes_ajustes", s.id), cleanForFirestore(s)).catch(() => {});
+          }
+        }
       });
-      return;
     }
-
-    // Fallback direto caso callback não seja informado
-    const compsParaDeletar = comprovantes.filter((c) => {
-      if (c.colaboradorId !== colaboradorAtual.id) return false;
-      const dataNorm = normalizarDataParaDDMMYYYY(c.data || "");
-      const p = dataNorm.split("/");
-      return p.length === 3 && parseInt(p[1], 10) === mes && parseInt(p[2], 10) === ano;
-    });
-    const solicsParaDeletar = solicitacoes.filter((s) => {
-      if (s.colaboradorId !== colaboradorAtual.id) return false;
-      const dataNorm = normalizarDataParaDDMMYYYY(s.dataOcorrencia || "");
-      const p = dataNorm.split("/");
-      return p.length === 3 && parseInt(p[1], 10) === mes && parseInt(p[2], 10) === ano;
-    });
-
-    const promessasDelecao: Promise<any>[] = [];
-    for (const c of compsParaDeletar) {
-      promessasDelecao.push(fetch(`/api/comprovantes/${encodeURIComponent(c.id)}`, { method: "DELETE" }));
-    }
-    for (const s of solicsParaDeletar) {
-      promessasDelecao.push(fetch(`/api/solicitacoes/${encodeURIComponent(s.id)}`, { method: "DELETE" }));
-    }
-
-    await Promise.allSettled(promessasDelecao);
-    try {
-      localStorage.removeItem(`folha_visual_${colaboradorAtual.id}_${ano}_${mes}`);
-    } catch {
-      // ignore
-    }
-
-    onShowToast?.("sucesso", "Folha Zerada", "Todos os dados do mês foram removidos.", {
-      rotulo: "Desfazer",
-      onClick: async () => {
-        await Promise.allSettled([
-          ...compsParaDeletar.map((c) =>
-            fetch("/api/comprovantes", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(c),
-            })
-          ),
-          ...solicsParaDeletar.map((s) =>
-            fetch("/api/solicitacoes", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(s),
-            })
-          ),
-        ]);
-      },
-    });
   };
 
   // Salvar alteração de batida manual
   const handleSalvarEdicaoDia = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!diaEditando || !colaboradorAtual || salvandoEdicao) return;
+    if (!diaEditando || !colaboradorAtual) return;
 
-    const rotulosCampos: Record<"entrada1" | "saida1" | "entrada2" | "saida2" | "entrada3" | "saida3", string> = {
-      entrada1: "Entrada Manhã",
-      saida1: "Saída Almoço",
-      entrada2: "Retorno Almoço",
-      saida2: "Saída Tarde",
-      entrada3: "Entrada Noite",
-      saida3: "Saída Noite",
-    };
+    // Estado anterior para desfazer
+    const diaAnterior = diasFolha.find(d => d.dia === diaEditando.dia);
+
+    // 1. INTEGRAÇÃO: Salva batidas individuais no Firestore para persistência real e sincronização com o Espelho
     const camposBatida = ["entrada1", "saida1", "entrada2", "saida2", "entrada3", "saida3"] as const;
-
-    // Validação antes de fechar ou persistir: nunca descartar horários digitados silenciosamente
-    const diaNormalizado: BatidaDia = { ...diaEditando };
-    for (const campo of camposBatida) {
-      const valorBruto = String(diaEditando[campo] || "").trim();
-      if (!valorBruto || valorBruto === "--:--" || valorBruto === "-") {
-        diaNormalizado[campo] = "";
-        continue;
-      }
-      const horaNorm = normalizarHoraEntrada(valorBruto);
-      if (!horaNorm) {
-        const msgErro = `Horário inválido em "${rotulosCampos[campo]}" ("${valorBruto}"). Informe no formato HH:MM (ex: 08:00 ou 0800).`;
-        setErroEdicaoModal(msgErro);
-        onShowToast?.("erro", "Horário Inválido", msgErro);
-        return;
-      }
-      diaNormalizado[campo] = horaNorm;
-    }
-
-    setErroEdicaoModal(null);
-    setSalvandoEdicao(true);
-
-    const diaAnterior = diasFolha.find((d) => d.dia === diaEditando.dia);
     const dataStr = `${String(diaEditando.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
 
-    try {
-      if (onSalvarBatidasDia) {
-        const resultado = await onSalvarBatidasDia(colaboradorAtual, dataStr, diaNormalizado);
-        if (!resultado.ok) {
-          const msgErro = resultado.erro || "Não foi possível salvar as batidas. Tente novamente.";
-          setErroEdicaoModal(msgErro);
-          onShowToast?.("erro", "Falha ao Salvar", msgErro);
-          return;
-        }
-        setModalEdicaoAberta(false);
-        setDiaEditando(null);
+    for (const campo of camposBatida) {
+      const valorBruto = diaEditando[campo] || "";
+      const horaNorm = normalizarHoraEntrada(valorBruto);
+      // ID determinístico para evitar duplicatas ao editar o mesmo dia/campo
+      const punchId = `COMP_MANUAL_${colaboradorAtual.id}_${dataStr.replace(/\//g, "")}_${campo}`;
 
-        if (resultado.aviso) {
-          onShowToast?.("aviso", "Batidas Salvas Localmente", resultado.aviso);
-        } else {
-          onShowToast?.("sucesso", "Batidas Salvas", `Os horários do dia ${diaNormalizado.dia} foram atualizados.`, {
-            rotulo: "Desfazer",
-            onClick: async () => {
-              if (!diaAnterior) return;
-              await onSalvarBatidasDia(colaboradorAtual, dataStr, diaAnterior);
-            },
-          });
-        }
-        return;
-      }
+      const comprovantesMesmoSlot = comprovantes.filter((c) => {
+        if (c.colaboradorId !== colaboradorAtual.id) return false;
+        const dataNorm = normalizarDataParaDDMMYYYY(c.data || "");
+        return dataNorm === dataStr && mapearCampoParaTipoBatida(c.tipoBatida || "") === campo;
+      });
 
-      // Fallback direto caso callback não seja fornecido
-      const ops: Promise<any>[] = [];
-      for (const campo of camposBatida) {
-        const horaNorm = diaNormalizado[campo] || "";
-        const punchId = `COMP_MANUAL_${colaboradorAtual.id}_${dataStr.replace(/\//g, "")}_${campo}`;
-        const comprovantesMesmoSlot = comprovantes.filter((c) => {
-          if (c.colaboradorId !== colaboradorAtual.id) return false;
-          const dataNorm = normalizarDataParaDDMMYYYY(c.data || "");
-          return dataNorm === dataStr && mapearCampoParaTipoBatida(c.tipoBatida || "") === campo;
+      if (horaNorm) {
+        // Remove batidas duplicadas/antigas de outros IDs no mesmo slot para evitar conflito
+        for (const dup of comprovantesMesmoSlot) {
+          if (dup.id !== punchId) {
+            await deleteDoc(doc(db, "comprovantes_ponto", dup.id)).catch(() => {});
+          }
+        }
+
+        const mapaNomes: Record<string, string> = {
+          entrada1: "Entrada 1",
+          saida1: "Saída Almoço",
+          entrada2: "Retorno Almoço",
+          saida2: "Saída Expediente",
+          entrada3: "Entrada Noite",
+          saida3: "Saída Noite",
+        };
+
+        const novoComprovante = {
+          id: punchId,
+          colaboradorId: colaboradorAtual.id,
+          colaboradorNome: colaboradorAtual.nome,
+          colaboradorCargo: colaboradorAtual.cargo,
+          tipoBatida: mapaNomes[campo],
+          data: dataStr,
+          hora: horaNorm,
+          timestampIso: new Date().toISOString(),
+          origem: "Ajuste Manual Visual",
+          empresa: {
+            razaoSocial: "A&C CONTROLES E SERVICOS LTDA",
+            cnpj: "04.567.890/0001-23",
+          }
+        };
+
+        await setDoc(doc(db, "comprovantes_ponto", punchId), cleanForFirestore(novoComprovante)).catch(console.warn);
+      } else if (!valorBruto || valorBruto.trim() === "" || valorBruto.trim() === "--:--") {
+        // Se o valor for removido manualmente, deleta TODOS os comprovantes do mesmo slot e marca solicitações antigas como substituídas
+        await deleteDoc(doc(db, "comprovantes_ponto", punchId)).catch(() => {});
+        for (const dup of comprovantesMesmoSlot) {
+          await deleteDoc(doc(db, "comprovantes_ponto", dup.id)).catch(() => {});
+        }
+        const solicsMesmoSlot = solicitacoes.filter((s) => {
+          if (s.colaboradorId !== colaboradorAtual.id) return false;
+          if (s.tipo !== "Esquecimento de Ponto" || s.campoBatida !== campo) return false;
+          if (s.status !== "Aprovado" && s.status !== "Abonado") return false;
+          return normalizarDataParaDDMMYYYY(s.dataOcorrencia || "") === dataStr;
         });
+        for (const sol of solicsMesmoSlot) {
+          await setDoc(doc(db, "solicitacoes_ajustes", sol.id), { status: "Substituído" }, { merge: true }).catch(() => {});
+        }
+      }
+    }
 
-        if (horaNorm) {
-          for (const dup of comprovantesMesmoSlot) {
-            if (dup.id !== punchId) {
-              ops.push(fetch(`/api/comprovantes/${encodeURIComponent(dup.id)}`, { method: "DELETE" }));
+    setModalEdicaoAberta(false);
+    setDiaEditando(null);
+
+    // Notificação com Desfazer
+    if (onShowToast) {
+      onShowToast("sucesso", "Batidas Salvas", `Os horários do dia ${diaEditando.dia} foram atualizados.`, {
+        rotulo: "Desfazer",
+        onClick: async () => {
+          if (!diaAnterior) return;
+          // Reverte no Firestore (batidas individuais)
+          for (const campo of camposBatida) {
+            const valAnt = diaAnterior[campo];
+            const punchId = `COMP_MANUAL_${colaboradorAtual.id}_${dataStr.replace(/\//g, "")}_${campo}`;
+            if (valAnt && valAnt.length === 5) {
+               // Restaurar valor anterior (simplificado: apenas salva o antigo)
+               // Para um desfazer real robusto, precisaríamos de mais metadados, 
+               // mas salvar o valor anterior sobre o ID determinístico funciona.
+               const mapaNomes: Record<string, string> = {
+                entrada1: "Entrada 1", saida1: "Saída Almoço", entrada2: "Retorno Almoço", 
+                saida2: "Saída Expediente", entrada3: "Entrada Noite", saida3: "Saída Noite",
+              };
+              await setDoc(doc(db, "comprovantes_ponto", punchId), cleanForFirestore({
+                id: punchId, colaboradorId: colaboradorAtual.id, colaboradorNome: colaboradorAtual.nome,
+                colaboradorCargo: colaboradorAtual.cargo, tipoBatida: mapaNomes[campo],
+                data: dataStr, hora: valAnt, timestampIso: new Date().toISOString(),
+                origem: "Desfazer Ajuste Manual",
+                empresa: { razaoSocial: "A&C CONTROLES E SERVICOS LTDA", cnpj: "04.567.890/0001-23" }
+              })).catch(() => {});
+            } else {
+              await deleteDoc(doc(db, "comprovantes_ponto", punchId)).catch(() => {});
             }
           }
-          const mapaNomes: Record<string, string> = {
-            entrada1: "Entrada 1",
-            saida1: "Saída Almoço",
-            entrada2: "Retorno Almoço",
-            saida2: "Saída Expediente",
-            entrada3: "Entrada Noite",
-            saida3: "Saída Noite",
-          };
-          const novoComprovante = {
-            id: punchId,
-            colaboradorId: colaboradorAtual.id,
-            colaboradorNome: colaboradorAtual.nome,
-            colaboradorCargo: colaboradorAtual.cargo,
-            tipoBatida: mapaNomes[campo],
-            data: dataStr,
-            hora: horaNorm,
-            timestampIso: new Date().toISOString(),
-            origem: "Ajuste Manual Visual",
-            empresa: {
-              razaoSocial: "A&C CONTROLES E SERVICOS LTDA",
-              cnpj: "04.567.890/0001-23",
-            },
-          };
-          ops.push(
-            fetch("/api/comprovantes", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(novoComprovante),
-            })
-          );
-        } else {
-          ops.push(fetch(`/api/comprovantes/${encodeURIComponent(punchId)}`, { method: "DELETE" }));
-          for (const dup of comprovantesMesmoSlot) {
-            ops.push(fetch(`/api/comprovantes/${encodeURIComponent(dup.id)}`, { method: "DELETE" }));
-          }
         }
-      }
-
-      await Promise.allSettled(ops);
-      setModalEdicaoAberta(false);
-      setDiaEditando(null);
-      onShowToast?.("sucesso", "Batidas Salvas", `Os horários do dia ${diaNormalizado.dia} foram atualizados.`);
-    } finally {
-      setSalvandoEdicao(false);
+      });
     }
   };
 
@@ -507,65 +475,76 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       id: idAtestado,
       colaboradorId: colaboradorAtual.id,
       colaboradorNome: colaboradorAtual.nome,
-      colaboradorCargo: colaboradorAtual.cargo || "Colaborador",
       tipo: "Atestado Médico" as const,
       dataOcorrencia: atestadoDataInicio, // YYYY-MM-DD ou DD/MM/YYYY
-      descricaoJustificativa: `Atestado Médico: ${atestadoCidMotivo || "Consulta / Afastamento Legal CLT Art. 473"}`,
+      descricao: `Atestado Médico: ${atestadoCidMotivo || "Consulta / Afastamento Legal CLT Art. 473"}`,
       status: "Aprovado" as const,
       dataSolicitacao: new Date().toLocaleDateString("pt-BR"),
       horarioSugerido: "08:00",
-      campoBatida: "entrada1" as const,
+      campoAfetado: "entrada1" as const,
       diasAfastamento: diasQtd,
       tipoAtestado: atestadoTipo,
       cid: atestadoCidMotivo || undefined,
     };
 
-    onAdicionarSolicitacaoLocal?.(novoAtestado);
-
+    // 1. Salva no Firestore solicitacoes_ajustes
     try {
-      const resApi = await fetch("/api/solicitacoes", {
+      await setDoc(doc(db, "solicitacoes_ajustes", idAtestado), cleanForFirestore(novoAtestado));
+    } catch (err) {
+      console.warn("Erro ao salvar atestado no Firestore:", err);
+    }
+
+    // 2. Salva no servidor local para persistência em disco
+    try {
+      await fetch("/api/solicitacoes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(novoAtestado),
       });
-      if (!resApi.ok) {
-        throw new Error(`HTTP ${resApi.status}`);
-      }
-    } catch {
-      onShowToast?.("erro", "Erro ao Salvar Atestado", "Não foi possível gravar o atestado no servidor.");
-      return;
-    }
+    } catch (e) {}
 
     setModalAtestadoAberta(false);
     setAtestadoCidMotivo("");
-    onShowToast?.("sucesso", "Atestado Lançado", `${diasQtd} dia(s) abonado(s) na folha visual.`);
   };
 
   // Alternar rapidamente status de atestado direto na edição do dia
-  const handleToggleAtestadoDia = async (tipoAtestado: "dia" | "parcial" | "nenhum") => {
+  const handleToggleAtestadoDia = (tipoAtestado: "dia" | "parcial" | "nenhum") => {
     if (!diaEditando || !colaboradorAtual) return;
-    const dataStr = `${String(diaEditando.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
 
     if (tipoAtestado === "dia") {
+      const diaAtualizado: BatidaDia = {
+        ...diaEditando,
+        observacao: "Atestado Médico (Dia Integral Abonado)",
+        entrada1: "",
+        saida1: "",
+        entrada2: "",
+        saida2: "",
+        entrada3: "",
+        saida3: "",
+        minutosTrabalhados: 0,
+        minutosBancoCredito: 0,
+        minutosBancoDebito: 0,
+      };
+      setDiaEditando(diaAtualizado);
+
+      // Registra também nas solicitações/ajustes
+      const dataStr = `${String(diaEditando.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
       const novoAtest = {
         id: `ATEST_DIA_${diaEditando.dia}_${colaboradorAtual.id}_${Date.now()}`,
         colaboradorId: colaboradorAtual.id,
         colaboradorNome: colaboradorAtual.nome,
-        colaboradorCargo: colaboradorAtual.cargo || "Colaborador",
         tipo: "Atestado Médico" as const,
-        tipoAtestado: "integral",
         dataOcorrencia: dataStr,
-        descricaoJustificativa: "Atestado Médico (Dia Integral Abonado) lançado na folha visual",
+        descricao: "Atestado Médico (Dia Integral Abonado) lançado na folha visual",
         status: "Aprovado" as const,
         dataSolicitacao: new Date().toLocaleDateString("pt-BR"),
         horarioSugerido: "08:00",
-        campoBatida: "entrada1" as const,
+        campoAfetado: "entrada1" as const,
         diasAfastamento: 1,
       };
 
-      onAdicionarSolicitacaoLocal?.(novoAtest);
-
-      await fetch("/api/solicitacoes", {
+      setDoc(doc(db, "solicitacoes_ajustes", novoAtest.id), cleanForFirestore(novoAtest)).catch(() => {});
+      fetch("/api/solicitacoes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(novoAtest),
@@ -574,33 +553,32 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       setModalEdicaoAberta(false);
       setDiaEditando(null);
 
-      onShowToast?.("sucesso", "Atestado Lançado", `Dia ${diaEditando.dia} abonado com sucesso.`, {
-        rotulo: "Desfazer",
-        onClick: async () => {
-          onRemoverSolicitacoesLocal?.([novoAtest.id]);
-          await fetch(`/api/solicitacoes/${encodeURIComponent(novoAtest.id)}`, { method: "DELETE" }).catch(() => {});
-        },
-      });
+      if (onShowToast) {
+        onShowToast("sucesso", "Atestado Lançado", `Dia ${diaEditando.dia} abonado com sucesso.`, {
+          rotulo: "Desfazer",
+          onClick: async () => {
+             await deleteDoc(doc(db, "solicitacoes_ajustes", novoAtest.id)).catch(() => {});
+          }
+        });
+      }
     } else if (tipoAtestado === "parcial") {
+      const dataStr = `${String(diaEditando.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
       const novoAtest = {
         id: `ATEST_PARC_${diaEditando.dia}_${colaboradorAtual.id}_${Date.now()}`,
         colaboradorId: colaboradorAtual.id,
         colaboradorNome: colaboradorAtual.nome,
-        colaboradorCargo: colaboradorAtual.cargo || "Colaborador",
         tipo: "Atestado Parcial" as const,
-        tipoAtestado: "parcial",
         dataOcorrencia: dataStr,
-        descricaoJustificativa: "Declaração de Comparecimento / Atestado Parcial",
+        descricao: "Declaração de Comparecimento / Atestado Parcial",
         status: "Aprovado" as const,
         dataSolicitacao: new Date().toLocaleDateString("pt-BR"),
         horarioSugerido: "08:00",
-        campoBatida: "entrada1" as const,
+        campoAfetado: "entrada1" as const,
         diasAfastamento: 1,
       };
 
-      onAdicionarSolicitacaoLocal?.(novoAtest);
-
-      await fetch("/api/solicitacoes", {
+      setDoc(doc(db, "solicitacoes_ajustes", novoAtest.id), cleanForFirestore(novoAtest)).catch(() => {});
+      fetch("/api/solicitacoes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(novoAtest),
@@ -609,45 +587,42 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       setModalEdicaoAberta(false);
       setDiaEditando(null);
 
-      onShowToast?.("sucesso", "Atestado Parcial", `Horas do dia ${diaEditando.dia} justificadas.`, {
-        rotulo: "Desfazer",
-        onClick: async () => {
-          onRemoverSolicitacoesLocal?.([novoAtest.id]);
-          await fetch(`/api/solicitacoes/${encodeURIComponent(novoAtest.id)}`, { method: "DELETE" }).catch(() => {});
-        },
-      });
+      if (onShowToast) {
+        onShowToast("sucesso", "Atestado Parcial", `Horas do dia ${diaEditando.dia} justificadas.`, {
+          rotulo: "Desfazer",
+          onClick: async () => {
+             await deleteDoc(doc(db, "solicitacoes_ajustes", novoAtest.id)).catch(() => {});
+          }
+        });
+      }
     } else {
-      // Remover atestado deste dia: compara data normalizada para pegar YYYY-MM-DD e DD/MM/YYYY
-      const aDeletar = solicitacoes.filter(
-        (s) =>
-          s.colaboradorId === colaboradorAtual.id &&
-          normalizarDataParaDDMMYYYY(s.dataOcorrencia || "") === dataStr &&
-          String(s.tipo || "").toLowerCase().includes("atestado")
+      // Remover atestado deste dia: Deleta da coleção de solicitações
+      const dataStr = `${String(diaEditando.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
+      
+      // Filtra solicitações que coincidem com este dia para deletar
+      const aDeletar = solicitacoes.filter(s => 
+        s.colaboradorId === colaboradorAtual.id && 
+        s.dataOcorrencia === dataStr && 
+        s.tipo?.includes("Atestado")
       );
 
-      if (aDeletar.length > 0) {
-        onRemoverSolicitacoesLocal?.(aDeletar.map((s) => s.id));
-        await Promise.allSettled(
-          aDeletar.map((s) => fetch(`/api/solicitacoes/${encodeURIComponent(s.id)}`, { method: "DELETE" }))
-        );
+      for (const s of aDeletar) {
+        deleteDoc(doc(db, "solicitacoes_ajustes", s.id)).catch(console.warn);
       }
 
       setModalEdicaoAberta(false);
       setDiaEditando(null);
 
-      onShowToast?.("sucesso", "Horários Reabertos", `O abono do dia ${diaEditando.dia} foi removido.`, {
-        rotulo: "Desfazer",
-        onClick: async () => {
-          for (const s of aDeletar) {
-            onAdicionarSolicitacaoLocal?.(s);
-            await fetch("/api/solicitacoes", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(s),
-            }).catch(() => {});
+      if (onShowToast) {
+        onShowToast("sucesso", "Horários Reabertos", `O abono do dia ${diaEditando.dia} foi removido.`, {
+          rotulo: "Desfazer",
+          onClick: async () => {
+             for (const s of aDeletar) {
+               await setDoc(doc(db, "solicitacoes_ajustes", s.id), cleanForFirestore(s)).catch(() => {});
+             }
           }
-        },
-      });
+        });
+      }
     }
   };
 
@@ -1273,8 +1248,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                           }
                           return;
                         }
-                        setErroEdicaoModal(null);
-                        setDiaEditando({ ...d });
+                        setDiaEditando(d);
                         setModalEdicaoAberta(true);
                       }}
                       className={`transition-colors group ${
@@ -1580,18 +1554,10 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
             )}
 
             <form onSubmit={handleSalvarEdicaoDia} className="space-y-4">
-              {erroEdicaoModal && (
-                <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-500/40 text-xs text-rose-200 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                  <span>{erroEdicaoModal}</span>
-                </div>
-              )}
-
               {/* MANHÃ */}
               <div className="bg-slate-950 p-3.5 rounded-2xl border border-slate-800 space-y-2">
-                <div className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
                   <span>Turno da Manhã</span>
-                  <span className="text-[10px] font-normal normal-case text-slate-500">Ex: 08:00 ou 0800</span>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -1600,14 +1566,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                       type="text"
                       placeholder="08:00"
                       value={diaEditando.entrada1}
-                      onChange={(e) => {
-                        setErroEdicaoModal(null);
-                        setDiaEditando({ ...diaEditando, entrada1: e.target.value });
-                      }}
-                      onBlur={(e) => {
-                        const norm = normalizarHoraEntrada(e.target.value);
-                        if (norm) setDiaEditando((prev) => (prev ? { ...prev, entrada1: norm } : prev));
-                      }}
+                      onChange={(e) => setDiaEditando({ ...diaEditando, entrada1: e.target.value })}
                       className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-amber-500"
                     />
                   </div>
@@ -1617,14 +1576,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                       type="text"
                       placeholder="12:00"
                       value={diaEditando.saida1}
-                      onChange={(e) => {
-                        setErroEdicaoModal(null);
-                        setDiaEditando({ ...diaEditando, saida1: e.target.value });
-                      }}
-                      onBlur={(e) => {
-                        const norm = normalizarHoraEntrada(e.target.value);
-                        if (norm) setDiaEditando((prev) => (prev ? { ...prev, saida1: norm } : prev));
-                      }}
+                      onChange={(e) => setDiaEditando({ ...diaEditando, saida1: e.target.value })}
                       className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-amber-500"
                     />
                   </div>
@@ -1643,14 +1595,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                       type="text"
                       placeholder="13:00"
                       value={diaEditando.entrada2}
-                      onChange={(e) => {
-                        setErroEdicaoModal(null);
-                        setDiaEditando({ ...diaEditando, entrada2: e.target.value });
-                      }}
-                      onBlur={(e) => {
-                        const norm = normalizarHoraEntrada(e.target.value);
-                        if (norm) setDiaEditando((prev) => (prev ? { ...prev, entrada2: norm } : prev));
-                      }}
+                      onChange={(e) => setDiaEditando({ ...diaEditando, entrada2: e.target.value })}
                       className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-amber-500"
                     />
                   </div>
@@ -1660,14 +1605,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                       type="text"
                       placeholder="17:00"
                       value={diaEditando.saida2}
-                      onChange={(e) => {
-                        setErroEdicaoModal(null);
-                        setDiaEditando({ ...diaEditando, saida2: e.target.value });
-                      }}
-                      onBlur={(e) => {
-                        const norm = normalizarHoraEntrada(e.target.value);
-                        if (norm) setDiaEditando((prev) => (prev ? { ...prev, saida2: norm } : prev));
-                      }}
+                      onChange={(e) => setDiaEditando({ ...diaEditando, saida2: e.target.value })}
                       className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-amber-500"
                     />
                   </div>
@@ -1686,14 +1624,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                       type="text"
                       placeholder="22:00"
                       value={diaEditando.entrada3 || ""}
-                      onChange={(e) => {
-                        setErroEdicaoModal(null);
-                        setDiaEditando({ ...diaEditando, entrada3: e.target.value });
-                      }}
-                      onBlur={(e) => {
-                        const norm = normalizarHoraEntrada(e.target.value);
-                        if (norm) setDiaEditando((prev) => (prev ? { ...prev, entrada3: norm } : prev));
-                      }}
+                      onChange={(e) => setDiaEditando({ ...diaEditando, entrada3: e.target.value })}
                       className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-amber-500"
                     />
                   </div>
@@ -1703,58 +1634,27 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                       type="text"
                       placeholder="05:00"
                       value={diaEditando.saida3 || ""}
-                      onChange={(e) => {
-                        setErroEdicaoModal(null);
-                        setDiaEditando({ ...diaEditando, saida3: e.target.value });
-                      }}
-                      onBlur={(e) => {
-                        const norm = normalizarHoraEntrada(e.target.value);
-                        if (norm) setDiaEditando((prev) => (prev ? { ...prev, saida3: norm } : prev));
-                      }}
+                      onChange={(e) => setDiaEditando({ ...diaEditando, saida3: e.target.value })}
                       className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-amber-500"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-800">
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
                 <button
                   type="button"
-                  disabled={salvandoEdicao}
-                  onClick={() => {
-                    setErroEdicaoModal(null);
-                    setDiaEditando({
-                      ...diaEditando,
-                      entrada1: "",
-                      saida1: "",
-                      entrada2: "",
-                      saida2: "",
-                      entrada3: "",
-                      saida3: "",
-                    });
-                  }}
-                  className="px-3 py-2 rounded-xl bg-rose-950/50 hover:bg-rose-900/60 border border-rose-500/30 text-rose-300 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  onClick={() => setModalEdicaoAberta(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
                 >
-                  Limpar Horários
+                  Cancelar
                 </button>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={salvandoEdicao}
-                    onClick={() => setModalEdicaoAberta(false)}
-                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer disabled:opacity-50"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={salvandoEdicao}
-                    className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-lg shadow-amber-500/20 cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
-                  >
-                    {salvandoEdicao && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                    <span>{salvandoEdicao ? "Salvando..." : "Salvar Batidas"}</span>
-                  </button>
-                </div>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-lg shadow-amber-500/20 cursor-pointer"
+                >
+                  Salvar Batidas
+                </button>
               </div>
             </form>
           </div>

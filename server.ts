@@ -1,4 +1,5 @@
 import express from "express";
+import { createServer as createViteServer } from "vite";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
@@ -6,19 +7,11 @@ import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import { initializeApp } from "firebase/app";
 import { getFirestore, doc, setDoc, getDoc, getDocs, collection, deleteDoc } from "firebase/firestore";
-import { SqliteStore, SyncOutboxItem } from "./src/db/sqliteStore.ts";
-import {
-  calcularFechamentoMensal,
-  CRITERIOS_PADRAO,
-  CriteriosApuracao,
-  ResumoMensalFechamento,
-} from "./src/lib/calculosPonto.ts";
 
 dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
-app.disable("x-powered-by");
 app.use(express.json({ limit: "20mb" }));
 
 // Initialize Gemini AI SDK
@@ -31,13 +24,7 @@ const ai = new GoogleGenAI({
   },
 });
 
-// Banco SQLite relacional local (fonte primária e durável para todos os dispositivos)
-const DATA_DIR = path.join(__dirname, "data");
-const DB_FILE = path.join(DATA_DIR, "db_store.json");
-const DB_TMP_FILE = path.join(DATA_DIR, "db_store.json.tmp");
-const sqliteStore = new SqliteStore(DATA_DIR);
-
-// Inicialização Firebase Firestore no servidor (usado para leitura inicial e fila híbrida outbox)
+// Inicialização Firebase Firestore no servidor
 let firestoreDb: any = null;
 try {
   const configPath = path.join(__dirname, "firebase-applet-config.json");
@@ -80,17 +67,53 @@ function calcularDistanciaMetros(lat1: number, lon1: number, lat2: number, lon2:
   return raioTerraKm * c * 1000;
 }
 
-const SEDE_PADRAO = {
-  id: "sede",
+let sedeConfig = {
   nome: "Sede Tupaciguara MG — Rua Modesto Alves Prudente, 266, Primavera",
   lat: -18.59969,
   lon: -48.016335,
   raioMaximoMetros: 150.0,
-  raioPermitidoMetros: 150.0,
   exigirLocalizacaoObrigatoria: false,
 };
 
-const COLABORADORES_INICIAIS = [
+
+let colaboradores: Array<{
+  id: string;
+  nome: string;
+  cargo: string;
+  departamento: string;
+  salarioBase: number;
+  saldoAnteriorBancoMinutos: number;
+  dataInicioSaldo?: string;
+  observacaoSaldo?: string;
+  senha?: string;
+  primeiroAcesso?: boolean;
+  escalaId?: string;
+  historicoEscalas?: any[];
+  horarioTrabalho: {
+    entrada: string;
+    almocoSaida: string;
+    almocoRetorno: string;
+    saida: string;
+    sabadoAtivo?: boolean;
+    sabadoEntrada?: string;
+    sabadoSaida?: string;
+  };
+  fotoCadastro: string;
+  historicoBancoFechamentos?: Record<string, {
+    saldoAnteriorMinutos: number;
+    bancoCreditosMinutos: number;
+    bancoDebitosMinutos: number;
+    saldoLiquidoMesMinutos: number;
+    saldoAtualizadoMinutos: number;
+    aplicadoEm: string;
+  }>;
+  localPermitido?: {
+    nome: string;
+    lat: number;
+    lon: number;
+    raio: number;
+  };
+}> = [
   {
     id: "FUNC_001",
     nome: "Thais Moreira de Souza",
@@ -112,15 +135,33 @@ const COLABORADORES_INICIAIS = [
     },
     fotoCadastro: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=400&auto=format&fit=crop&q=80",
     localPermitido: {
-      nome: SEDE_PADRAO.nome,
-      lat: SEDE_PADRAO.lat,
-      lon: SEDE_PADRAO.lon,
-      raio: SEDE_PADRAO.raioMaximoMetros,
+      nome: sedeConfig.nome,
+      lat: sedeConfig.lat,
+      lon: sedeConfig.lon,
+      raio: sedeConfig.raioMaximoMetros,
     },
   },
 ];
 
-const ESCALAS_INICIAIS = [
+let escalas: Array<{
+  id: string;
+  nome: string;
+  tipo: "5x2" | "6x1" | "12x36" | "personalizada";
+  descricao?: string;
+  diasSemana: string;
+  cargaSemanalHoras: number;
+  horario: {
+    entrada: string;
+    almocoSaida: string;
+    almocoRetorno: string;
+    saida: string;
+    sabadoAtivo?: boolean;
+    sabadoEntrada?: string;
+    sabadoSaida?: string;
+  };
+  toleranciaMinutos?: number;
+  cor?: string;
+}> = [
   {
     id: "ESC_001",
     nome: "Administrativo Geral (08h às 17h)",
@@ -227,7 +268,38 @@ const ESCALAS_INICIAIS = [
   },
 ];
 
-const SOLICITACOES_INICIAIS = [
+let registrosPonto: Array<{
+  id: string;
+  colaboradorId: string;
+  colaboradorNome: string;
+  timestamp: string;
+  tipo: "ENTRADA" | "SAIDA" | "INTERVALO";
+  status: "AProvado" | "RECUSADO_GEO" | "RECUSADO_BIO" | "RECUSADO_FOTO_ESTATICA" | "PENDENTE_APROVACAO_LOCAL";
+  distanciaMetros: number;
+  confiancaBiometrica: number;
+  ehFotoAoVivo: boolean;
+  justificativa: string;
+  selfieUrl: string;
+}> = [];
+
+let solicitacoesAjustes: Array<{
+  id: string;
+  colaboradorId: string;
+  colaboradorNome: string;
+  colaboradorCargo: string;
+  tipo: "Atestado Médico" | "Esquecimento de Ponto" | "Serviço Externo / Outros";
+  dataOcorrencia: string;
+  horarioSugerido?: string;
+  campoBatida?: "entrada1" | "saida1" | "entrada2" | "saida2";
+  descricaoJustificativa: string;
+  comprovanteFotoBase64?: string;
+  diasAfastamento?: number;
+  status: "Pendente" | "Aprovado" | "Recusado";
+  motivoRecusa?: string;
+  dataSolicitacao: string;
+  dataAprovacao?: string;
+  aprovadoPor?: string;
+}> = [
   {
     id: "SOLIC_001",
     colaboradorId: "FUNC_001",
@@ -242,443 +314,148 @@ const SOLICITACOES_INICIAIS = [
   },
 ];
 
-interface FechamentoArmazenado {
+let comprovantesPonto: Array<{
   id: string;
-  dataCriacao: string;
-  imagemUrl?: string;
-  fechamento: ResumoMensalFechamento;
-}
+  nsr: number;
+  colaboradorId: string;
+  colaboradorNome: string;
+  colaboradorCargo: string;
+  tipoBatida: string;
+  data: string;
+  hora: string;
+  timestamp: string;
+  hashSha256: string;
+  empresa: {
+    razaoSocial: string;
+    cnpj: string;
+    local: string;
+  };
+  geolocalizacao?: {
+    endereco: string;
+    lat?: number;
+    lon?: number;
+  };
+}> = [];
 
-function getSedeAtual() {
-  const salvo = sqliteStore.obterConfiguracao<any>("sede");
-  return salvo ? { ...SEDE_PADRAO, ...salvo } : { ...SEDE_PADRAO };
-}
+const DATA_DIR = path.join(__dirname, "data");
+const DB_FILE = path.join(DATA_DIR, "db_store.json");
 
-function getCriteriosAtuais(): CriteriosApuracao {
-  const salvo = sqliteStore.obterConfiguracao<CriteriosApuracao>("criterios");
-  return salvo ? { ...CRITERIOS_PADRAO, ...salvo } : { ...CRITERIOS_PADRAO };
-}
-
-function exportarBackupJson() {
+function salvarDadosEmDisco() {
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     const backup = {
-      colaboradores: sqliteStore.listarColaboradores(),
-      escalas: sqliteStore.listarEscalas(),
-      solicitacoesAjustes: sqliteStore.listarSolicitacoes(),
-      comprovantesPonto: sqliteStore.listarComprovantes(),
-      registrosPonto: sqliteStore.listarRegistrosPonto(),
-      sedeConfig: getSedeAtual(),
-      criteriosArmazenados: getCriteriosAtuais(),
-      fechamentosSalvos: sqliteStore.listarFechamentos(),
+      colaboradores,
+      escalas,
+      solicitacoesAjustes,
+      comprovantesPonto,
+      registrosPonto,
+      sedeConfig,
     };
-    fs.writeFileSync(DB_TMP_FILE, JSON.stringify(backup), "utf8");
-    fs.renameSync(DB_TMP_FILE, DB_FILE);
+    fs.writeFileSync(DB_FILE, JSON.stringify(backup, null, 2), "utf8");
   } catch (err) {
-    console.warn("Aviso ao exportar backup JSON:", err);
+    console.error("Erro ao salvar dados em disco:", err);
   }
 }
 
-function migrarLegadoParaSqlite() {
+function carregarDadosDoDisco() {
   try {
-    const contagensAntes = sqliteStore.obterContagens();
-    const dbJsonExiste = fs.existsSync(DB_FILE);
-
-    if (dbJsonExiste) {
+    if (fs.existsSync(DB_FILE)) {
       const conteudo = fs.readFileSync(DB_FILE, "utf8");
       const dados = JSON.parse(conteudo);
-
-      const idsColabs = new Set(sqliteStore.listarColaboradores().map((c: any) => String(c.id)));
-      const idsEscalas = new Set(sqliteStore.listarEscalas().map((e: any) => String(e.id)));
-      const idsComps = new Set(sqliteStore.listarComprovantes().map((c: any) => String(c.id)));
-      const idsSolics = new Set(sqliteStore.listarSolicitacoes().map((s: any) => String(s.id)));
-      const idsRegs = new Set(sqliteStore.listarRegistrosPonto().map((r: any) => String(r.id)));
-      const idsFechs = new Set(sqliteStore.listarFechamentos().map((f: any) => String(f.id)));
-
-      sqliteStore.execTransacao(() => {
-        if (Array.isArray(dados.colaboradores)) {
-          for (const c of dados.colaboradores) {
-            if (c?.id && !idsColabs.has(String(c.id))) {
-              sqliteStore.salvarColaborador(c, false);
-              idsColabs.add(String(c.id));
-            }
-          }
-        }
-        if (Array.isArray(dados.escalas)) {
-          for (const e of dados.escalas) {
-            if (e?.id && !idsEscalas.has(String(e.id))) {
-              sqliteStore.salvarEscala(e, false);
-              idsEscalas.add(String(e.id));
-            }
-          }
-        }
-        if (Array.isArray(dados.comprovantesPonto)) {
-          for (const c of dados.comprovantesPonto) {
-            if (c?.id && !idsComps.has(String(c.id))) {
-              sqliteStore.salvarComprovante(c, false, "synced");
-              idsComps.add(String(c.id));
-            }
-          }
-        }
-        if (Array.isArray(dados.solicitacoesAjustes)) {
-          for (const s of dados.solicitacoesAjustes) {
-            if (s?.id && !idsSolics.has(String(s.id))) {
-              sqliteStore.salvarSolicitacao(s, false, "synced");
-              idsSolics.add(String(s.id));
-            }
-          }
-        }
-        if (Array.isArray(dados.registrosPonto)) {
-          for (const r of dados.registrosPonto) {
-            if (r?.id && !idsRegs.has(String(r.id))) {
-              sqliteStore.salvarRegistroPonto(r, false);
-              idsRegs.add(String(r.id));
-            }
-          }
-        }
-        if (Array.isArray(dados.fechamentosSalvos)) {
-          for (const f of dados.fechamentosSalvos) {
-            if (f?.id && !idsFechs.has(String(f.id))) {
-              sqliteStore.salvarFechamento(f, false, "synced");
-              idsFechs.add(String(f.id));
-            }
-          }
-        }
-        if (!sqliteStore.obterConfiguracao("sede")) {
-          const sede = dados.sedeConfig ? { ...SEDE_PADRAO, ...dados.sedeConfig } : SEDE_PADRAO;
-          sqliteStore.salvarConfiguracao("sede", sede, false);
-        }
-        if (!sqliteStore.obterConfiguracao("criterios")) {
-          const crit = dados.criteriosArmazenados
-            ? { ...CRITERIOS_PADRAO, ...dados.criteriosArmazenados }
-            : CRITERIOS_PADRAO;
-          sqliteStore.salvarConfiguracao("criterios", crit, false);
-        }
-      });
+      if (Array.isArray(dados.colaboradores) && dados.colaboradores.length > 0) {
+        colaboradores = dados.colaboradores;
+      }
+      if (Array.isArray(dados.escalas) && dados.escalas.length > 0) {
+        escalas = dados.escalas;
+      }
+      if (Array.isArray(dados.solicitacoesAjustes)) {
+        solicitacoesAjustes = dados.solicitacoesAjustes;
+      }
+      if (Array.isArray(dados.comprovantesPonto)) {
+        comprovantesPonto = dados.comprovantesPonto;
+      }
+      if (Array.isArray(dados.registrosPonto)) {
+        registrosPonto = dados.registrosPonto;
+      }
+      if (dados.sedeConfig) {
+        sedeConfig = { ...sedeConfig, ...dados.sedeConfig };
+      }
+      console.log("📦 Dados persistidos carregados do disco com sucesso!");
     }
+  } catch (err) {
+    console.warn("Aviso ao carregar dados do disco:", err);
+  }
+}
 
-    // Semeadura inicial apenas se a base SQLite estiver vazia e não houver JSON legado
-    const contagensDepois = sqliteStore.obterContagens();
-    if (!dbJsonExiste && contagensAntes.colaboradores === 0 && contagensDepois.colaboradores === 0) {
-      sqliteStore.execTransacao(() => {
-        for (const c of COLABORADORES_INICIAIS) {
-          sqliteStore.salvarColaborador(c, false);
-        }
-        if (contagensDepois.escalas === 0) {
-          for (const e of ESCALAS_INICIAIS) {
-            sqliteStore.salvarEscala(e, false);
-          }
-        }
-        if (contagensDepois.solicitacoes === 0) {
-          for (const s of SOLICITACOES_INICIAIS) {
-            sqliteStore.salvarSolicitacao(s, false, "synced");
-          }
-        }
-        if (!sqliteStore.obterConfiguracao("sede")) {
-          sqliteStore.salvarConfiguracao("sede", SEDE_PADRAO, false);
-        }
-        if (!sqliteStore.obterConfiguracao("criterios")) {
-          sqliteStore.salvarConfiguracao("criterios", CRITERIOS_PADRAO, false);
-        }
-      });
-    } else {
-      if (contagensDepois.escalas === 0) {
-        sqliteStore.execTransacao(() => {
-          for (const e of ESCALAS_INICIAIS) {
-            sqliteStore.salvarEscala(e, false);
+carregarDadosDoDisco();
+
+// Sincronização inicial com Firestore no boot do servidor
+async function inicializarDadosFirestore() {
+  if (firestoreDb) {
+    try {
+      const snap = await getDocs(collection(firestoreDb, "colaboradores"));
+      if (!snap.empty) {
+        snap.forEach((docSnap: any) => {
+          const d = docSnap.data();
+          const item = { ...d, id: docSnap.id };
+          const idx = colaboradores.findIndex((c) => c.id === item.id);
+          if (idx >= 0) {
+            colaboradores[idx] = { ...colaboradores[idx], ...item };
+          } else {
+            colaboradores.push(item);
           }
         });
+        salvarDadosEmDisco();
+        console.log(`🔥 Sincronizado ${colaboradores.length} colaboradores do Firestore no servidor.`);
       }
-      if (!sqliteStore.obterConfiguracao("sede")) {
-        sqliteStore.salvarConfiguracao("sede", SEDE_PADRAO, false);
-      }
-      if (!sqliteStore.obterConfiguracao("criterios")) {
-        sqliteStore.salvarConfiguracao("criterios", CRITERIOS_PADRAO, false);
-      }
-    }
-
-    const resumo = sqliteStore.obterContagens();
-    console.log(
-      `🗄️ SQLite pronto (${sqliteStore.dbPath}): ${resumo.colaboradores} colaboradores, ${resumo.escalas} escalas, ${resumo.comprovantes} comprovantes, ${resumo.solicitacoes} solicitações, ${resumo.fechamentos} fechamentos.`
-    );
-  } catch (err) {
-    console.error("Erro ao migrar dados para SQLite:", err);
-  }
-}
-
-migrarLegadoParaSqlite();
-
-// =========================================================================
-// MOTOR HÍBRIDO DE SINCRONIZAÇÃO (SQLite Primário + Fila Outbox para Firestore)
-// =========================================================================
-let firestoreCooldownUntil = 0;
-let syncEmAndamento = false;
-let ultimoSyncEm: string | null = null;
-let ultimoErroSync: string | null = null;
-let timerDebounceSync: NodeJS.Timeout | null = null;
-
-function ehErroCotaOuLimite(err: any): boolean {
-  const code = String(err?.code || "").toLowerCase();
-  const msg = String(err?.message || err || "").toLowerCase();
-  return (
-    code.includes("resource-exhausted") ||
-    msg.includes("resource_exhausted") ||
-    msg.includes("resource-exhausted") ||
-    msg.includes("quota exceeded") ||
-    msg.includes("429")
-  );
-}
-
-function comTimeout<T>(promessa: Promise<T>, ms = 3500): Promise<T> {
-  return Promise.race([
-    promessa,
-    new Promise<T>((_, reject) => setTimeout(() => reject(new Error("firestore-timeout")), ms)),
-  ]);
-}
-
-async function executarItemOutboxFirestore(item: SyncOutboxItem): Promise<void> {
-  if (!firestoreDb) return;
-  if (item.operacao === "delete") {
-    await comTimeout(deleteDoc(doc(firestoreDb, item.colecao, item.docId)));
-    return;
-  }
-  const payload = item.payloadJson ? JSON.parse(item.payloadJson) : {};
-  const limpo = cleanForFirestore(payload);
-  const usarMerge = item.colecao === "comprovantes_ponto" || item.colecao === "configuracoes";
-  if (usarMerge) {
-    await comTimeout(setDoc(doc(firestoreDb, item.colecao, item.docId), limpo, { merge: true }));
-  } else {
-    await comTimeout(setDoc(doc(firestoreDb, item.colecao, item.docId), limpo));
-  }
-}
-
-async function processarSyncOutbox(): Promise<{ processados: number; pendentes: number; pausadoAte: number }> {
-  const pendentesAntes = sqliteStore.obterContagens().outboxPendentes;
-  if (!firestoreDb || syncEmAndamento || Date.now() < firestoreCooldownUntil || pendentesAntes === 0) {
-    return { processados: 0, pendentes: pendentesAntes, pausadoAte: firestoreCooldownUntil };
-  }
-
-  syncEmAndamento = true;
-  let processados = 0;
-
-  try {
-    const lote = sqliteStore.listarOutbox(10);
-    for (const item of lote) {
-      try {
-        await executarItemOutboxFirestore(item);
-        sqliteStore.confirmarSyncOutbox(item.id, item.colecao, item.docId);
-        processados += 1;
-        ultimoSyncEm = new Date().toISOString();
-        ultimoErroSync = null;
-      } catch (err: any) {
-        const msg = String(err?.message || err || "erro-firestore");
-        sqliteStore.registrarFalhaOutbox(item.id, msg);
-        ultimoErroSync = msg;
-
-        if (ehErroCotaOuLimite(err)) {
-          firestoreCooldownUntil = Date.now() + 10 * 1000;
-          console.warn(
-            "⚠️ Limite temporário atingido. Reenvio em nuvem será retentado em 10 segundos."
-          );
-          break;
-        }
-        if (msg.includes("firestore-timeout")) {
-          firestoreCooldownUntil = Date.now() + 10 * 1000;
-          break;
-        }
-      }
-    }
-  } finally {
-    syncEmAndamento = false;
-  }
-
-  return {
-    processados,
-    pendentes: sqliteStore.obterContagens().outboxPendentes,
-    pausadoAte: firestoreCooldownUntil,
-  };
-}
-
-function agendarSyncOutbox(delayMs = 0) {
-  if (!firestoreDb) return;
-  if (timerDebounceSync) clearTimeout(timerDebounceSync);
-  timerDebounceSync = setTimeout(() => {
-    timerDebounceSync = null;
-    void processarSyncOutbox();
-  }, delayMs);
-  timerDebounceSync.unref?.();
-}
-
-const syncIntervalHandle = setInterval(() => {
-  void processarSyncOutbox();
-}, 5_000);
-syncIntervalHandle.unref?.();
-
-// Sincronização inicial (somente leitura) com Firestore no boot do servidor
-async function inicializarDadosFirestore() {
-  if (!firestoreDb) return;
-  try {
-    const localColabs = new Map(sqliteStore.listarColaboradores().map((c: any) => [String(c.id), c]));
-    const localEscalas = new Map(sqliteStore.listarEscalas().map((e: any) => [String(e.id), e]));
-    const localComps = new Map(sqliteStore.listarComprovantes().map((c: any) => [String(c.id), c]));
-    const localSolics = new Map(sqliteStore.listarSolicitacoes().map((s: any) => [String(s.id), s]));
-    const localFechs = new Map(sqliteStore.listarFechamentos().map((f: any) => [String(f.id), f]));
-
-    const snapColabs = await getDocs(collection(firestoreDb, "colaboradores"));
-    const snapEscalas = await getDocs(collection(firestoreDb, "escalas"));
-    const snapComps = await getDocs(collection(firestoreDb, "comprovantes_ponto"));
-    const snapSolics = await getDocs(collection(firestoreDb, "solicitacoes_ajustes"));
-    const snapFechs = await getDocs(collection(firestoreDb, "fechamentos"));
-    const sedeSnap = await getDoc(doc(firestoreDb, "configuracoes", "sede"));
-    const critSnap = await getDoc(doc(firestoreDb, "configuracoes", "criterios"));
-
-    let importados = 0;
-
-    sqliteStore.execTransacao(() => {
-      snapColabs.forEach((docSnap: any) => {
-        if (sqliteStore.temPendenciaOutbox("colaboradores", docSnap.id)) return;
-        const item = { ...docSnap.data(), id: docSnap.id };
-        if (!localColabs.has(docSnap.id)) {
-          sqliteStore.salvarColaborador(item, false);
-          importados++;
-        }
-      });
-
-      snapEscalas.forEach((docSnap: any) => {
-        if (sqliteStore.temPendenciaOutbox("escalas", docSnap.id)) return;
-        const item = { ...docSnap.data(), id: docSnap.id };
-        if (!localEscalas.has(docSnap.id)) {
-          sqliteStore.salvarEscala(item, false);
-          importados++;
-        }
-      });
-
-      snapComps.forEach((docSnap: any) => {
-        if (sqliteStore.temPendenciaOutbox("comprovantes_ponto", docSnap.id)) return;
-        const remoto = { ...docSnap.data(), id: docSnap.id };
-        const local = localComps.get(docSnap.id);
-        if (!local) {
-          sqliteStore.salvarComprovante(remoto, false, "synced");
-          importados++;
-        } else {
-          const tLocal = Date.parse(local.timestampIso || local.timestamp || "") || 0;
-          const tRemoto = Date.parse(remoto.timestampIso || remoto.timestamp || "") || 0;
-          if (tRemoto > tLocal) {
-            sqliteStore.salvarComprovante(remoto, false, "synced");
-            importados++;
-          }
-        }
-      });
-
-      snapSolics.forEach((docSnap: any) => {
-        if (sqliteStore.temPendenciaOutbox("solicitacoes_ajustes", docSnap.id)) return;
-        if (!localSolics.has(docSnap.id)) {
-          sqliteStore.salvarSolicitacao({ ...docSnap.data(), id: docSnap.id }, false, "synced");
-          importados++;
-        }
-      });
-
-      snapFechs.forEach((docSnap: any) => {
-        if (sqliteStore.temPendenciaOutbox("fechamentos", docSnap.id)) return;
-        const d = docSnap.data();
-        if (d && d.fechamento && !localFechs.has(docSnap.id)) {
-          sqliteStore.salvarFechamento({ ...d, id: docSnap.id }, false, "synced");
-          importados++;
-        }
-      });
-
-      if (sedeSnap.exists() && !sqliteStore.temPendenciaOutbox("configuracoes", "sede") && !sqliteStore.obterConfiguracao("sede")) {
+      const sedeSnap = await getDoc(doc(firestoreDb, "configuracoes", "sede"));
+      if (sedeSnap.exists()) {
         const dadosSede = sedeSnap.data();
-        const sedeMerged = {
-          ...SEDE_PADRAO,
-          nome: dadosSede.nome || SEDE_PADRAO.nome,
-          lat: typeof dadosSede.lat === "number" ? dadosSede.lat : SEDE_PADRAO.lat,
-          lon: typeof dadosSede.lon === "number" ? dadosSede.lon : SEDE_PADRAO.lon,
+        sedeConfig = {
+          nome: dadosSede.nome || sedeConfig.nome,
+          lat: typeof dadosSede.lat === "number" ? dadosSede.lat : sedeConfig.lat,
+          lon: typeof dadosSede.lon === "number" ? dadosSede.lon : sedeConfig.lon,
           raioMaximoMetros:
             typeof dadosSede.raioMaximoMetros === "number"
               ? dadosSede.raioMaximoMetros
               : typeof dadosSede.raioPermitidoMetros === "number"
               ? dadosSede.raioPermitidoMetros
-              : SEDE_PADRAO.raioMaximoMetros,
+              : sedeConfig.raioMaximoMetros,
           exigirLocalizacaoObrigatoria:
             typeof dadosSede.exigirLocalizacaoObrigatoria === "boolean"
               ? dadosSede.exigirLocalizacaoObrigatoria
-              : SEDE_PADRAO.exigirLocalizacaoObrigatoria,
+              : sedeConfig.exigirLocalizacaoObrigatoria,
         };
-        sqliteStore.salvarConfiguracao("sede", sedeMerged, false);
+        salvarDadosEmDisco();
       }
-
-      if (critSnap.exists() && !sqliteStore.temPendenciaOutbox("configuracoes", "criterios") && !sqliteStore.obterConfiguracao("criterios")) {
-        sqliteStore.salvarConfiguracao("criterios", { ...CRITERIOS_PADRAO, ...critSnap.data() }, false);
-      }
-    });
-
-    if (importados > 0) {
-      console.log(`🔥 Mesclados ${importados} registros do Firestore para o SQLite.`);
+    } catch (e) {
+      console.warn("Aviso na sincronização inicial Firestore:", e);
     }
-    agendarSyncOutbox(4000);
-  } catch (e) {
-    console.warn("Aviso na sincronização inicial Firestore:", e);
   }
 }
-void inicializarDadosFirestore();
-const pullIntervalHandle = setInterval(() => {
-  void inicializarDadosFirestore();
-}, 10_000);
-pullIntervalHandle.unref?.();
+inicializarDadosFirestore();
 
-// ==================== ROTAS DA API (SQLITE PRIMÁRIO) ====================
-
-app.get("/api/health", (_req, res) => {
-  const mem = process.memoryUsage();
-  const counts = sqliteStore.obterContagens();
-  res.json({
-    status: "ok",
-    database: "sqlite",
-    sqlitePath: sqliteStore.dbPath,
-    uptimeSeconds: Math.round(process.uptime()),
-    memoryRssMb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
-    firestoreConnected: Boolean(firestoreDb),
-    firestoreQuotaPausedUntil: firestoreCooldownUntil > Date.now() ? new Date(firestoreCooldownUntil).toISOString() : null,
-    ultimoSyncEm,
-    ultimoErroSync,
-    counts: {
-      colaboradores: counts.colaboradores,
-      escalas: counts.escalas,
-      comprovantes: counts.comprovantes,
-      solicitacoes: counts.solicitacoes,
-      fechamentos: counts.fechamentos,
-      registros: counts.registros,
-      outboxPendentes: counts.outboxPendentes,
-    },
-  });
-});
-
-app.get("/api/sync-status", (_req, res) => {
-  const counts = sqliteStore.obterContagens();
-  res.json({
-    database: "sqlite",
-    outboxPendentes: counts.outboxPendentes,
-    firestoreConnected: Boolean(firestoreDb),
-    emCooldownCota: firestoreCooldownUntil > Date.now(),
-    cooldownAte: firestoreCooldownUntil > Date.now() ? new Date(firestoreCooldownUntil).toISOString() : null,
-    ultimoSyncEm,
-    ultimoErroSync,
-  });
-});
-
-app.post("/api/sync/trigger", async (_req, res) => {
-  const resultado = await processarSyncOutbox();
-  res.json({ success: true, ...resultado });
-});
-
-app.post("/api/limpar-registros-ponto", (req, res) => {
+// Endpoint para limpar apenas os registros de ponto, mantendo funcionários e banco de horas
+app.post("/api/limpar-registros-ponto", async (req, res) => {
   try {
-    sqliteStore.limparRegistrosPonto(true);
-    exportarBackupJson();
-    agendarSyncOutbox();
+    registrosPonto = [];
+    comprovantesPonto = [];
+    fechamentosSalvos = [];
+    salvarDadosEmDisco();
+
+    if (firestoreDb) {
+      const compSnap = await getDocs(collection(firestoreDb, "comprovantes_ponto"));
+      for (const d of compSnap.docs) {
+        await deleteDoc(doc(firestoreDb, "comprovantes_ponto", d.id));
+      }
+      const regSnap = await getDocs(collection(firestoreDb, "registros_ponto"));
+      for (const d of regSnap.docs) {
+        await deleteDoc(doc(firestoreDb, "registros_ponto", d.id));
+      }
+    }
+
     res.json({ success: true, message: "Registros de ponto limpos com sucesso. Colaboradores e saldos mantidos." });
   } catch (err: any) {
     console.error("Erro ao limpar registros de ponto:", err);
@@ -686,122 +463,109 @@ app.post("/api/limpar-registros-ponto", (req, res) => {
   }
 });
 
-// Solicitações & Atestados
+// API Routes
 app.get("/api/solicitacoes", (req, res) => {
   const { colaboradorId } = req.query;
-  const lista = sqliteStore.listarSolicitacoes();
   if (colaboradorId) {
-    return res.json(lista.filter((s) => s.colaboradorId === colaboradorId));
+    return res.json(solicitacoesAjustes.filter((s) => s.colaboradorId === colaboradorId));
   }
-  res.json(lista);
+  res.json(solicitacoesAjustes);
 });
 
 app.post("/api/solicitacoes", (req, res) => {
-  const body = req.body || {};
-  const id = String(body.id || `SOLIC_${Date.now()}`);
-  const existente = sqliteStore.listarSolicitacoes().find((s) => s.id === id);
   const nova = {
-    ...(existente || {}),
-    ...body,
-    id,
-    dataSolicitacao: body.dataSolicitacao || existente?.dataSolicitacao || new Date().toLocaleString("pt-BR"),
-    status: body.status || existente?.status || "Pendente",
+    ...req.body,
+    id: req.body.id || `SOLIC_${Date.now()}`,
+    dataSolicitacao: req.body.dataSolicitacao || new Date().toLocaleString("pt-BR"),
+    status: req.body.status || "Pendente",
   };
-  sqliteStore.salvarSolicitacao(nova, true);
-  agendarSyncOutbox();
+  solicitacoesAjustes.unshift(nova);
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, "solicitacoes_ajustes", nova.id), cleanForFirestore(nova)).catch(() => {});
+  }
   res.json({ success: true, solicitacao: nova });
 });
 
 app.put("/api/solicitacoes/:id", (req, res) => {
   const { id } = req.params;
-  const existente = sqliteStore.listarSolicitacoes().find((s) => s.id === id);
-  if (!existente && !req.body?.colaboradorId) {
+  const idx = solicitacoesAjustes.findIndex((s) => s.id === id);
+  if (idx === -1) {
     return res.status(404).json({ error: "Solicitação não encontrada." });
   }
-  const atualizada = { ...(existente || { id }), ...(req.body || {}), id };
-  sqliteStore.salvarSolicitacao(atualizada, true);
-  agendarSyncOutbox();
-  res.json({ success: true, solicitacao: atualizada });
+  solicitacoesAjustes[idx] = { ...solicitacoesAjustes[idx], ...req.body };
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, "solicitacoes_ajustes", id), cleanForFirestore(solicitacoesAjustes[idx])).catch(() => {});
+  }
+  res.json({ success: true, solicitacao: solicitacoesAjustes[idx] });
 });
 
 app.delete("/api/solicitacoes/:id", (req, res) => {
   const { id } = req.params;
-  sqliteStore.deletarSolicitacao(id, true);
-  agendarSyncOutbox();
+  solicitacoesAjustes = solicitacoesAjustes.filter((s) => s.id !== id);
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    deleteDoc(doc(firestoreDb, "solicitacoes_ajustes", id)).catch(() => {});
+  }
   res.json({ success: true, message: "Atestado/solicitação removido com sucesso." });
 });
 
-// Comprovantes de Ponto (REP-P & Folha Visual)
 app.get("/api/comprovantes", (req, res) => {
   const { colaboradorId } = req.query;
-  const lista = sqliteStore.listarComprovantes();
   if (colaboradorId) {
-    return res.json(lista.filter((c) => c.colaboradorId === colaboradorId));
+    return res.json(comprovantesPonto.filter((c) => c.colaboradorId === colaboradorId));
   }
-  res.json(lista);
+  res.json(comprovantesPonto);
 });
 
 app.post("/api/comprovantes", (req, res) => {
-  const body = req.body || {};
-  if (!body.colaboradorId || !body.data || !body.hora) {
-    return res.status(400).json({ error: "colaboradorId, data e hora são obrigatórios." });
-  }
-  const id = String(body.id || `COMP_${Date.now()}`);
-  const contagens = sqliteStore.obterContagens();
   const novo = {
-    ...body,
-    id,
-    nsr: body.nsr || contagens.comprovantes + 1,
-    timestamp: body.timestamp || body.timestampIso || new Date().toISOString(),
+    ...req.body,
+    id: req.body.id || `COMP_${Date.now()}`,
+    nsr: req.body.nsr || (comprovantesPonto.length + 1),
+    timestamp: req.body.timestamp || new Date().toISOString(),
   };
-  sqliteStore.salvarComprovante(novo, true);
-  agendarSyncOutbox();
+  comprovantesPonto.unshift(novo);
   res.json({ success: true, comprovante: novo });
 });
-
-app.delete("/api/comprovantes/:id", (req, res) => {
-  const { id } = req.params;
-  sqliteStore.deletarComprovante(id, true);
-  agendarSyncOutbox();
-  res.json({ success: true, id });
-});
-
-// Sede
-app.get("/api/sede", (_req, res) => {
-  res.json(getSedeAtual());
+app.get("/api/sede", (req, res) => {
+  res.json(sedeConfig);
 });
 
 app.post("/api/sede", (req, res) => {
-  const { nome, lat, lon, raioMaximoMetros, raioPermitidoMetros, exigirLocalizacaoObrigatoria } = req.body || {};
-  const atual = getSedeAtual();
-  if (typeof nome === "string" && nome.trim()) atual.nome = nome.trim();
-  if (typeof lat === "number" && !Number.isNaN(lat)) atual.lat = lat;
-  if (typeof lon === "number" && !Number.isNaN(lon)) atual.lon = lon;
+  const { nome, lat, lon, raioMaximoMetros, raioPermitidoMetros, exigirLocalizacaoObrigatoria } = req.body;
+  if (typeof nome === "string" && nome.trim()) sedeConfig.nome = nome.trim();
+  if (typeof lat === "number" && !Number.isNaN(lat)) sedeConfig.lat = lat;
+  if (typeof lon === "number" && !Number.isNaN(lon)) sedeConfig.lon = lon;
   const raio = typeof raioMaximoMetros === "number" ? raioMaximoMetros : raioPermitidoMetros;
   if (typeof raio === "number" && !Number.isNaN(raio) && raio > 0) {
-    atual.raioMaximoMetros = raio;
-    atual.raioPermitidoMetros = raio;
+    sedeConfig.raioMaximoMetros = raio;
   }
   if (typeof exigirLocalizacaoObrigatoria === "boolean") {
-    atual.exigirLocalizacaoObrigatoria = exigirLocalizacaoObrigatoria;
+    sedeConfig.exigirLocalizacaoObrigatoria = exigirLocalizacaoObrigatoria;
   }
-  const payload = {
-    id: "sede",
-    nome: atual.nome,
-    lat: atual.lat,
-    lon: atual.lon,
-    raioMaximoMetros: atual.raioMaximoMetros,
-    raioPermitidoMetros: atual.raioMaximoMetros,
-    exigirLocalizacaoObrigatoria: Boolean(atual.exigirLocalizacaoObrigatoria),
-  };
-  sqliteStore.salvarConfiguracao("sede", payload, true);
-  agendarSyncOutbox();
-  res.json({ success: true, sede: payload });
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    setDoc(
+      doc(firestoreDb, "configuracoes", "sede"),
+      cleanForFirestore({
+        id: "sede",
+        nome: sedeConfig.nome,
+        lat: sedeConfig.lat,
+        lon: sedeConfig.lon,
+        raioMaximoMetros: sedeConfig.raioMaximoMetros,
+        raioPermitidoMetros: sedeConfig.raioMaximoMetros,
+        exigirLocalizacaoObrigatoria: Boolean(sedeConfig.exigirLocalizacaoObrigatoria),
+      }),
+      { merge: true }
+    ).catch(() => {});
+  }
+  res.json({ success: true, sede: sedeConfig });
 });
 
-// Colaboradores
-app.get("/api/colaboradores", (_req, res) => {
-  res.json(sqliteStore.listarColaboradores());
+app.get("/api/colaboradores", (req, res) => {
+  res.json(colaboradores);
 });
 
 app.post("/api/colaboradores", (req, res) => {
@@ -821,13 +585,12 @@ app.post("/api/colaboradores", (req, res) => {
     primeiroAcesso,
     escalaId,
     historicoEscalas,
-  } = req.body || {};
+  } = req.body;
 
   if (!nome || !cargo) {
     return res.status(400).json({ error: "Nome e cargo são obrigatórios." });
   }
 
-  const sedeAtual = getSedeAtual();
   const novoColaborador = {
     id: id || `FUNC_${Date.now()}`,
     nome,
@@ -848,29 +611,31 @@ app.post("/api/colaboradores", (req, res) => {
       saida: "17:00",
       sabadoAtivo: false,
     },
-    fotoCadastro:
-      fotoCadastro ||
-      "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80",
+    fotoCadastro: fotoCadastro || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80",
     localPermitido: localPermitido || {
-      nome: sedeAtual.nome,
-      lat: sedeAtual.lat,
-      lon: sedeAtual.lon,
-      raio: sedeAtual.raioMaximoMetros,
+      nome: sedeConfig.nome,
+      lat: sedeConfig.lat,
+      lon: sedeConfig.lon,
+      raio: sedeConfig.raioMaximoMetros,
     },
   };
 
-  sqliteStore.salvarColaborador(novoColaborador, true);
-  agendarSyncOutbox();
+  colaboradores.push(novoColaborador);
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, "colaboradores", novoColaborador.id), cleanForFirestore(novoColaborador)).catch((e: any) => {
+      console.warn("Erro ao salvar no Firestore (server):", e.message);
+    });
+  }
   res.json({ success: true, colaborador: novoColaborador });
 });
 
 app.put("/api/colaboradores/:id", (req, res) => {
   const { id } = req.params;
-  const lista = sqliteStore.listarColaboradores();
-  const colabExistente = lista.find((c) => c.id === id);
-  const dados = req.body || {};
+  const index = colaboradores.findIndex((c) => c.id === id);
+  const dados = req.body;
 
-  if (!colabExistente) {
+  if (index === -1) {
     const novoColab = {
       id,
       nome: dados.nome || "Colaborador",
@@ -890,19 +655,22 @@ app.put("/api/colaboradores/:id", (req, res) => {
         saida: "17:00",
         sabadoAtivo: false,
       },
-      fotoCadastro:
-        dados.fotoCadastro ||
-        "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80",
+      fotoCadastro: dados.fotoCadastro || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80",
       senha: dados.senha !== undefined ? dados.senha : "Aec2026@",
       primeiroAcesso: dados.primeiroAcesso !== undefined ? Boolean(dados.primeiroAcesso) : true,
       historicoBancoFechamentos: dados.historicoBancoFechamentos || undefined,
     };
-    sqliteStore.salvarColaborador(novoColab, true);
-    agendarSyncOutbox();
+    colaboradores.push(novoColab);
+    salvarDadosEmDisco();
+    if (firestoreDb) {
+      setDoc(doc(firestoreDb, "colaboradores", id), cleanForFirestore(novoColab)).catch(() => {});
+    }
     return res.json({ success: true, colaborador: novoColab });
   }
 
-  const atualizado = {
+  const colabExistente = colaboradores[index];
+
+  colaboradores[index] = {
     ...colabExistente,
     nome: dados.nome !== undefined ? dados.nome : colabExistente.nome,
     cargo: dados.cargo !== undefined ? dados.cargo : colabExistente.cargo,
@@ -916,57 +684,53 @@ app.put("/api/colaboradores/:id", (req, res) => {
     observacaoSaldo: dados.observacaoSaldo !== undefined ? dados.observacaoSaldo : colabExistente.observacaoSaldo,
     escalaId: dados.escalaId !== undefined ? dados.escalaId : colabExistente.escalaId,
     historicoEscalas:
-      dados.historicoEscalas !== undefined ? dados.historicoEscalas : colabExistente.historicoEscalas,
-    horarioTrabalho: dados.horarioTrabalho
-      ? { ...colabExistente.horarioTrabalho, ...dados.horarioTrabalho }
-      : colabExistente.horarioTrabalho,
+      dados.historicoEscalas !== undefined
+        ? dados.historicoEscalas
+        : colabExistente.historicoEscalas,
+    horarioTrabalho: dados.horarioTrabalho ? { ...colabExistente.horarioTrabalho, ...dados.horarioTrabalho } : colabExistente.horarioTrabalho,
     fotoCadastro: dados.fotoCadastro !== undefined ? dados.fotoCadastro : colabExistente.fotoCadastro,
     senha: dados.senha !== undefined ? dados.senha : colabExistente.senha,
-    primeiroAcesso:
-      dados.primeiroAcesso !== undefined ? Boolean(dados.primeiroAcesso) : colabExistente.primeiroAcesso,
+    primeiroAcesso: dados.primeiroAcesso !== undefined ? Boolean(dados.primeiroAcesso) : colabExistente.primeiroAcesso,
     historicoBancoFechamentos:
       dados.historicoBancoFechamentos !== undefined
         ? dados.historicoBancoFechamentos
         : colabExistente.historicoBancoFechamentos,
   };
 
-  sqliteStore.salvarColaborador(atualizado, true);
-  agendarSyncOutbox();
-  res.json({ success: true, colaborador: atualizado });
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, "colaboradores", id), cleanForFirestore(colaboradores[index])).catch((e: any) => {
+      console.warn("Erro ao atualizar no Firestore (server):", e.message);
+    });
+  }
+
+  console.log("Colaborador atualizado no servidor e persistido:", colaboradores[index]);
+  res.json({ success: true, colaborador: colaboradores[index] });
 });
 
 app.delete("/api/colaboradores/:id", (req, res) => {
   const { id } = req.params;
-  sqliteStore.deletarColaborador(id, true);
-  agendarSyncOutbox();
+  colaboradores = colaboradores.filter((c) => c.id !== id);
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    deleteDoc(doc(firestoreDb, "colaboradores", id)).catch(() => {});
+  }
   res.json({ success: true, mensagem: "Colaborador excluído com sucesso." });
 });
 
-app.post("/api/colaboradores/local", (req, res) => {
-  const { colaboradorId, localPermitido } = req.body || {};
-  const colab = sqliteStore.listarColaboradores().find((c) => c.id === colaboradorId);
-  if (!colab) return res.status(404).json({ error: "Colaborador não encontrado" });
-  if (localPermitido) {
-    colab.localPermitido = localPermitido;
-    sqliteStore.salvarColaborador(colab, true);
-    agendarSyncOutbox();
-  }
-  res.json({ success: true, colaborador: colab });
-});
-
-// Escalas & Horários
-app.get("/api/escalas", (_req, res) => {
-  res.json(sqliteStore.listarEscalas());
+// Rotas para Gestão de Escalas & Horários
+app.get("/api/escalas", (req, res) => {
+  res.json(escalas);
 });
 
 app.post("/api/escalas", (req, res) => {
-  const { id, nome, tipo, descricao, diasSemana, cargaSemanalHoras, horario, toleranciaMinutos, cor } = req.body || {};
+  const { nome, tipo, descricao, diasSemana, cargaSemanalHoras, horario, toleranciaMinutos, cor } = req.body;
   if (!nome || !horario) {
     return res.status(400).json({ error: "Nome e horários da escala são obrigatórios." });
   }
 
   const novaEscala = {
-    id: id || `ESC_${Date.now()}`,
+    id: `ESC_${Date.now()}`,
     nome,
     tipo: tipo || "5x2",
     descricao: descricao || "",
@@ -977,74 +741,84 @@ app.post("/api/escalas", (req, res) => {
     cor: cor || "sky",
   };
 
-  sqliteStore.salvarEscala(novaEscala, true);
-  agendarSyncOutbox();
+  escalas.push(novaEscala);
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, "escalas", novaEscala.id), cleanForFirestore(novaEscala)).catch(() => {});
+  }
   res.json({ success: true, escala: novaEscala });
 });
 
 app.put("/api/escalas/:id", (req, res) => {
   const { id } = req.params;
-  const existente = sqliteStore.listarEscalas().find((e) => e.id === id);
-  if (!existente) {
+  const index = escalas.findIndex((e) => e.id === id);
+  if (index === -1) {
     return res.status(404).json({ error: "Escala não encontrada." });
   }
 
-  const dados = req.body || {};
-  const atualizada = {
-    ...existente,
+  const dados = req.body;
+  escalas[index] = {
+    ...escalas[index],
     ...dados,
-    id,
-    horario: dados.horario ? { ...existente.horario, ...dados.horario } : existente.horario,
+    horario: dados.horario ? { ...escalas[index].horario, ...dados.horario } : escalas[index].horario,
   };
 
-  sqliteStore.salvarEscala(atualizada, true);
-  agendarSyncOutbox();
-  res.json({ success: true, escala: atualizada });
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, "escalas", id), cleanForFirestore(escalas[index])).catch(() => {});
+  }
+
+  res.json({ success: true, escala: escalas[index] });
 });
 
 app.delete("/api/escalas/:id", (req, res) => {
   const { id } = req.params;
-  sqliteStore.execTransacao(() => {
-    sqliteStore.deletarEscala(id, true);
-    const colabs = sqliteStore.listarColaboradores();
-    for (const c of colabs) {
-      if (c.escalaId === id) {
-        c.escalaId = undefined;
-        sqliteStore.salvarColaborador(c, true);
-      }
+  escalas = escalas.filter((e) => e.id !== id);
+  // Desvincula colaboradores que usavam essa escala
+  colaboradores.forEach((c) => {
+    if (c.escalaId === id) {
+      c.escalaId = undefined;
     }
   });
-  agendarSyncOutbox();
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    deleteDoc(doc(firestoreDb, "escalas", id)).catch(() => {});
+  }
   res.json({ success: true, mensagem: "Escala excluída com sucesso." });
 });
 
-// Registros biométricos / GPS
-app.get("/api/registros", (_req, res) => {
-  res.json(sqliteStore.listarRegistrosPonto());
+app.post("/api/colaboradores/local", (req, res) => {
+  const { colaboradorId, localPermitido } = req.body;
+  const colab = colaboradores.find((c) => c.id === colaboradorId);
+  if (!colab) return res.status(404).json({ error: "Colaborador não encontrado" });
+  if (localPermitido) colab.localPermitido = localPermitido;
+  res.json({ success: true, colaborador: colab });
 });
 
+app.get("/api/registros", (req, res) => {
+  res.json(registrosPonto);
+});
+
+// Main Time Punch & Biometric AI Verification Endpoint
 app.post("/api/registrar-ponto", async (req, res) => {
   try {
-    const { colaboradorId, latUsuario, lonUsuario, selfieBase64, tipoPonto } = req.body || {};
+    const { colaboradorId, latUsuario, lonUsuario, selfieBase64, tipoPonto } = req.body;
 
-    const colaborador = sqliteStore.listarColaboradores().find((c) => c.id === colaboradorId);
+    const colaborador = colaboradores.find((c) => c.id === colaboradorId);
     if (!colaborador) {
       return res.status(404).json({ error: "Colaborador não encontrado." });
     }
 
-    const sedeAtual = getSedeAtual();
-    const baseLat = colaborador.localPermitido?.lat ?? sedeAtual.lat;
-    const baseLon = colaborador.localPermitido?.lon ?? sedeAtual.lon;
-    const raioPermitido = colaborador.localPermitido?.raio ?? sedeAtual.raioMaximoMetros;
+    // 1. Geolocation check against employee's assigned permitted location
+    const baseLat = colaborador.localPermitido?.lat ?? sedeConfig.lat;
+    const baseLon = colaborador.localPermitido?.lon ?? sedeConfig.lon;
+    const raioPermitido = colaborador.localPermitido?.raio ?? sedeConfig.raioMaximoMetros;
 
-    const latNum = Number(latUsuario);
-    const lonNum = Number(lonUsuario);
-    const coordenadasValidas = Number.isFinite(latNum) && Number.isFinite(lonNum);
-    const distancia = coordenadasValidas
-      ? calcularDistanciaMetros(latNum, lonNum, baseLat, baseLon)
-      : 0;
+    const distancia = calcularDistanciaMetros(latUsuario, lonUsuario, baseLat, baseLon);
     const distanciaArredondada = Math.round(distancia * 100) / 100;
+    const geoValida = distancia <= raioPermitido;
 
+    // 2. Gemini AI Biometric Verification
     let resultadoBio = {
       mesma_pessoa: true,
       confianca_estimada: 0.95,
@@ -1063,9 +837,7 @@ app.post("/api/registrar-ponto", async (req, res) => {
         }
 
         let refPart: any;
-        const fotoUrl =
-          colaborador.fotoCadastro ||
-          "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80";
+        const fotoUrl = colaborador.fotoCadastro || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80";
         if (fotoUrl.startsWith("data:image")) {
           const refMatches = fotoUrl.match(/^data:(.+);base64,(.+)$/);
           refPart = {
@@ -1075,15 +847,12 @@ app.post("/api/registrar-ponto", async (req, res) => {
             },
           };
         } else {
-          const fetchImg = await fetch(fotoUrl, { signal: AbortSignal.timeout(8000) });
-          if (!fetchImg.ok) {
-            throw new Error(`Falha ao carregar foto de referência (HTTP ${fetchImg.status})`);
-          }
+          const fetchImg = await fetch(fotoUrl);
           const buffer = await fetchImg.arrayBuffer();
           const b64 = Buffer.from(buffer).toString("base64");
           refPart = {
             inlineData: {
-              mimeType: fetchImg.headers.get("content-type") || "image/jpeg",
+              mimeType: "image/jpeg",
               data: b64,
             },
           };
@@ -1157,14 +926,12 @@ app.post("/api/registrar-ponto", async (req, res) => {
     let statusRegistro: "AProvado" | "RECUSADO_BIO" | "RECUSADO_FOTO_ESTATICA" = "AProvado";
     if (!resultadoBio.eh_foto_ao_vivo) {
       statusRegistro = "RECUSADO_FOTO_ESTATICA";
-    } else if (!resultadoBio.mesma_pessoa || resultadoBio.confianca_estimada < 0.7) {
+    } else if (!resultadoBio.mesma_pessoa || resultadoBio.confianca_estimada < 0.70) {
       statusRegistro = "RECUSADO_BIO";
     }
 
     const aprovado = statusRegistro === "AProvado";
-    const enderecoGPS = coordenadasValidas
-      ? `Lat: ${latNum.toFixed(5)}, Lon: ${lonNum.toFixed(5)} (${distanciaArredondada}m da base — Tupaciguara, MG)`
-      : "Localização não disponível";
+    const enderecoGPS = `Lat: ${Number(latUsuario).toFixed(5)}, Lon: ${Number(lonUsuario).toFixed(5)} (${distanciaArredondada}m da base — Tupaciguara, MG)`;
 
     const registro = {
       id: `REG_${Date.now()}`,
@@ -1177,15 +944,17 @@ app.post("/api/registrar-ponto", async (req, res) => {
       confiancaBiometrica: resultadoBio.confianca_estimada,
       ehFotoAoVivo: resultadoBio.eh_foto_ao_vivo,
       enderecoGPS,
-      justificativa: aprovado
-        ? `Ponto registrado via GPS do celular com sucesso. Local: ${enderecoGPS}`
-        : resultadoBio.justificativa,
+      justificativa: aprovado ? `Ponto registrado via GPS do celular com sucesso. Local: ${enderecoGPS}` : resultadoBio.justificativa,
       selfieUrl: selfieBase64 || colaborador.fotoCadastro,
-      dentroDaSede: coordenadasValidas && distancia <= raioPermitido,
     };
 
-    sqliteStore.salvarRegistroPonto(registro, true);
-    agendarSyncOutbox();
+    registrosPonto.unshift(registro);
+    salvarDadosEmDisco();
+    if (firestoreDb) {
+      setDoc(doc(firestoreDb, "registros_ponto", registro.id), cleanForFirestore(registro)).catch((e: any) => {
+        console.warn("Erro ao salvar registro no Firestore:", e?.message || e);
+      });
+    }
 
     res.json({
       success: aprovado,
@@ -1203,68 +972,76 @@ app.post("/api/registrar-ponto", async (req, res) => {
   }
 });
 
-// Reset total
-app.post("/api/reset-dados", (_req, res) => {
-  sqliteStore.resetarTodosDados();
-  exportarBackupJson();
+// Import calculation engine
+import {
+  calcularFechamentoMensal,
+  CRITERIOS_PADRAO,
+  gerarDiasMes,
+  BatidaDia,
+  CriteriosApuracao,
+  ResumoMensalFechamento,
+} from "./src/lib/calculosPonto.ts";
+
+let criteriosArmazenados: CriteriosApuracao = { ...CRITERIOS_PADRAO };
+
+interface FechamentoArmazenado {
+  id: string;
+  dataCriacao: string;
+  imagemUrl?: string;
+  fechamento: ResumoMensalFechamento;
+}
+
+let fechamentosSalvos: FechamentoArmazenado[] = [];
+
+// Endpoint para zerar todos os dados pré-cadastrados (início do zero)
+app.post("/api/reset-dados", (req, res) => {
+  colaboradores = [];
+  registrosPonto = [];
+  fechamentosSalvos = [];
+  solicitacoesAjustes = [];
+  comprovantesPonto = [];
   res.json({ success: true, message: "Todos os dados foram zerados com sucesso." });
 });
 
-// Critérios de Apuração
-app.get("/api/criterios", (_req, res) => {
-  res.json(getCriteriosAtuais());
+app.get("/api/criterios", (req, res) => {
+  res.json(criteriosArmazenados);
 });
 
 app.post("/api/criterios", (req, res) => {
-  const atualizados = { ...getCriteriosAtuais(), ...(req.body || {}) };
-  sqliteStore.salvarConfiguracao("criterios", atualizados, true);
-  agendarSyncOutbox();
-  res.json({ success: true, criterios: atualizados });
+  criteriosArmazenados = { ...criteriosArmazenados, ...req.body };
+  res.json({ success: true, criterios: criteriosArmazenados });
 });
 
-// Fechamentos Mensais
-app.get("/api/fechamentos", (_req, res) => {
-  res.json(sqliteStore.listarFechamentos());
+app.get("/api/fechamentos", (req, res) => {
+  res.json(fechamentosSalvos);
 });
 
 app.post("/api/fechamentos", (req, res) => {
-  const { id, dataCriacao, fechamento, imagemUrl } = req.body || {};
+  const { fechamento, imagemUrl } = req.body;
   if (!fechamento) {
     return res.status(400).json({ error: "Fechamento é obrigatório" });
   }
   const novo: FechamentoArmazenado = {
-    id: String(id || `FECH_${Date.now()}`),
-    dataCriacao: String(dataCriacao || new Date().toLocaleString("pt-BR")),
+    id: `FECH_${Date.now()}`,
+    dataCriacao: new Date().toLocaleString("pt-BR"),
     imagemUrl,
     fechamento,
   };
-  sqliteStore.salvarFechamento(novo, true);
-  agendarSyncOutbox();
+  fechamentosSalvos.unshift(novo);
   res.json({ success: true, fechamentoSalvo: novo });
 });
 
 app.delete("/api/fechamentos/:id", (req, res) => {
   const { id } = req.params;
-  sqliteStore.deletarFechamento(id, true);
-  agendarSyncOutbox();
+  fechamentosSalvos = fechamentosSalvos.filter((f) => f.id !== id);
   res.json({ success: true, mensagem: "Fechamento excluído com sucesso." });
 });
 
 // Recalcular apuração com novos dados ou critérios editados
 app.post("/api/recalcular-fechamento", (req, res) => {
   try {
-    const {
-      dias,
-      criterios,
-      colaboradorNome,
-      colaboradorCargo,
-      colaboradorId,
-      mesAno,
-      salarioBase,
-      saldoAnteriorBancoMinutos,
-      horarioNominal,
-    } = req.body || {};
-    const criteriosUsados = criterios || getCriteriosAtuais();
+    const { dias, criterios, colaboradorNome, colaboradorCargo, colaboradorId, mesAno, salarioBase, saldoAnteriorBancoMinutos, horarioNominal } = req.body;
+    const criteriosUsados = criterios || criteriosArmazenados;
     const resultado = calcularFechamentoMensal(dias, criteriosUsados, {
       colaboradorNome: colaboradorNome || "Colaborador",
       colaboradorCargo: colaboradorCargo || "Geral",
@@ -1281,14 +1058,6 @@ app.post("/api/recalcular-fechamento", (req, res) => {
   }
 });
 
-// Middleware global de erro da API
-app.use("/api", (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error("Erro não tratado na API:", err?.message || err);
-  const status = err?.status || err?.statusCode || 500;
-  res.status(status).json({
-    error: status === 400 ? "Requisição JSON inválida." : "Erro interno no servidor.",
-  });
-});
 
 // Vite middleware setup for development vs production static serving
 const isProduction = process.env.NODE_ENV === "production";
@@ -1299,7 +1068,6 @@ if (isProduction) {
     res.sendFile(path.join(__dirname, "dist", "index.html"));
   });
 } else {
-  const { createServer: createViteServer } = await import("vite");
   const vite = await createViteServer({
     server: { middlewareMode: true },
     appType: "spa",
@@ -1308,29 +1076,6 @@ if (isProduction) {
 }
 
 const PORT = Number(process.env.PORT) || 3000;
-const httpServer = app.listen(PORT, "0.0.0.0", () => {
+app.listen(PORT, "0.0.0.0", () => {
   console.log(`🚀 PontoFácil AI rodando na porta ${PORT}`);
 });
-
-process.on("unhandledRejection", (reason) => {
-  console.error("Unhandled Promise Rejection no servidor:", reason);
-});
-
-process.on("uncaughtException", (err) => {
-  console.error("Uncaught Exception no servidor:", err);
-});
-
-const encerrarGraciosamente = (sinal: string) => {
-  console.log(`Recebido ${sinal}, salvando backup e encerrando servidor...`);
-  clearInterval(syncIntervalHandle);
-  if (timerDebounceSync) clearTimeout(timerDebounceSync);
-  exportarBackupJson();
-  sqliteStore.close();
-  httpServer.close(() => {
-    process.exit(0);
-  });
-  setTimeout(() => process.exit(0), 3000).unref();
-};
-
-process.on("SIGTERM", () => encerrarGraciosamente("SIGTERM"));
-process.on("SIGINT", () => encerrarGraciosamente("SIGINT"));

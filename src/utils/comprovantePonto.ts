@@ -10,18 +10,11 @@ export interface ComprovantePonto {
   colaboradorId: string;
   colaboradorNome: string;
   colaboradorCargo: string;
-  tipoBatida:
-    | "Entrada 1"
-    | "Saída Almoço"
-    | "Retorno Almoço"
-    | "Saída Expediente"
-    | "Entrada Noite"
-    | "Saída Noite";
+  tipoBatida: "Entrada 1" | "Saída Almoço" | "Retorno Almoço" | "Saída Expediente";
   data: string; // DD/MM/AAAA
   hora: string; // HH:MM:SS
   timestampIso: string;
   hashSha256: string; // Código de autenticidade digital (Portaria 671)
-  origem?: string;
   empresa: {
     razaoSocial: string;
     cnpj: string;
