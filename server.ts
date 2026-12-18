@@ -478,14 +478,14 @@ async function processarSyncOutbox(): Promise<{ processados: number; pendentes: 
         ultimoErroSync = msg;
 
         if (ehErroCotaOuLimite(err)) {
-          firestoreCooldownUntil = Date.now() + 15 * 60 * 1000;
+          firestoreCooldownUntil = Date.now() + 10 * 1000;
           console.warn(
-            "⏸️ Cota diária de escrita do Firestore atingida. Dados garantidos no SQLite; reenvio em nuvem pausado por 15 min."
+            "⚠️ Limite temporário atingido. Reenvio em nuvem será retentado em 10 segundos."
           );
           break;
         }
         if (msg.includes("firestore-timeout")) {
-          firestoreCooldownUntil = Date.now() + 60 * 1000;
+          firestoreCooldownUntil = Date.now() + 10 * 1000;
           break;
         }
       }
@@ -501,8 +501,8 @@ async function processarSyncOutbox(): Promise<{ processados: number; pendentes: 
   };
 }
 
-function agendarSyncOutbox(delayMs = 2000) {
-  if (!firestoreDb || Date.now() < firestoreCooldownUntil) return;
+function agendarSyncOutbox(delayMs = 0) {
+  if (!firestoreDb) return;
   if (timerDebounceSync) clearTimeout(timerDebounceSync);
   timerDebounceSync = setTimeout(() => {
     timerDebounceSync = null;
@@ -513,7 +513,7 @@ function agendarSyncOutbox(delayMs = 2000) {
 
 const syncIntervalHandle = setInterval(() => {
   void processarSyncOutbox();
-}, 30_000);
+}, 5_000);
 syncIntervalHandle.unref?.();
 
 // Sincronização inicial (somente leitura) com Firestore no boot do servidor
