@@ -957,7 +957,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
               <button
                 type="button"
                 onClick={() => setModalAtestadoAberta(true)}
-                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/30 transition-all flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
                 title="Lançar atestado médico para abonar dias deste colaborador sem descontar no banco de horas"
               >
                 <HeartPulse className="w-3.5 h-3.5" />
@@ -1092,7 +1092,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
               {(resumoMes.totalAdicionalNoturnoMinutos || 0) > 0 && (
                 <span>
                   <strong>Noturno:</strong>{" "}
-                  <span className="text-indigo-800 font-bold">{minutosParaHora(resumoMes.totalAdicionalNoturnoMinutos || 0)}</span>
+                  <span className="text-sky-800 font-bold">{minutosParaHora(resumoMes.totalAdicionalNoturnoMinutos || 0)}</span>
                 </span>
               )}
               {(resumoMes.diasFerias || 0) > 0 && (
@@ -1411,7 +1411,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                                       : tag.cor === "he100"
                                       ? "bg-amber-200 text-amber-950 border-amber-400"
                                       : tag.cor === "not"
-                                      ? "bg-indigo-100 text-indigo-900 border-indigo-300"
+                                      ? "bg-sky-100 text-sky-900 border-sky-300"
                                       : "bg-rose-100 text-rose-900 border-rose-300"
                                   }`}
                                 >
@@ -1776,7 +1776,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-600/30 flex items-center gap-1.5 cursor-pointer"
+                  className="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
                   <HeartPulse className="w-4 h-4" />
                   <span>Abonar Dia(s) na Folha</span>

@@ -757,7 +757,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
             type="button"
             onClick={() => abrirConfirmacaoParaLinhas(linhasElegiveisEmLote)}
             disabled={linhasElegiveisEmLote.length === 0}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-emerald-600/20 whitespace-nowrap"
+            className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
           >
             <ShieldCheck className="w-4 h-4" />
             {selecionadosIds.length > 0
@@ -845,10 +845,10 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
       <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-cyan-400" />
+            <TrendingUp className="w-4 h-4 text-sky-400" />
             Impacto Financeiro Estimado na Folha — {mesSelecionado}
           </div>
-          <span className="text-[11px] font-mono text-cyan-300">
+          <span className="text-[11px] font-mono text-sky-300">
             {totais.qtdSabadoDSR} de {linhasFiltradas.length} colab. em regime Sábado DSR (5x2 — 100%)
           </span>
         </div>
@@ -885,7 +885,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
               Adicional Noturno ({criterios.percentualAdicionalNoturno}%)
             </span>
-            <div className="text-lg font-mono font-extrabold text-indigo-300 tabular-nums">
+            <div className="text-lg font-mono font-extrabold text-sky-300 tabular-nums">
               {formatarMoedaBRL(totais.valorNoturno)}
             </div>
             <div className="text-[11px] text-slate-400 font-mono tabular-nums">
@@ -1013,7 +1013,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
                           {f.sabadoComoDSRAtivo && (
                             <>
                               <span className="text-slate-600">•</span>
-                              <span className="text-cyan-300 font-semibold">Sáb. DSR 100%</span>
+                              <span className="text-sky-300 font-semibold">Sáb. DSR 100%</span>
                             </>
                           )}
                         </div>
@@ -1025,7 +1025,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
                           <div className="text-[10px] space-x-1.5">
                             {f.diasFalta > 0 && <span className="text-rose-400">{f.diasFalta}f</span>}
                             {f.diasAtestado > 0 && <span className="text-sky-400">{f.diasAtestado}at</span>}
-                            {(f.diasFerias || 0) > 0 && <span className="text-cyan-400">{f.diasFerias}fér</span>}
+                            {(f.diasFerias || 0) > 0 && <span className="text-sky-400">{f.diasFerias}fér</span>}
                           </div>
                         )}
                       </td>
@@ -1087,7 +1087,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
                           )}
                         </div>
                         {(f.totalHE100SabadoMinutos || 0) > 0 && (
-                          <div className="text-[10px] text-cyan-300">
+                          <div className="text-[10px] text-sky-300">
                             Sáb. DSR: {minutosParaHora(f.totalHE100SabadoMinutos || 0)} ({formatarMoedaBRL(f.valorEstimadoHE100Sabado || 0)})
                           </div>
                         )}
@@ -1127,7 +1127,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
                             <button
                               type="button"
                               onClick={() => abrirConfirmacaoParaLinhas([linha])}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                              className="px-2.5 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
                               title={
                                 statusBanco === "divergente"
                                   ? "Reaplicar diferença no Banco de Horas"
@@ -1264,7 +1264,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
                 type="button"
                 disabled={estaAplicando}
                 onClick={handleConfirmarAplicacao}
-                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 transition-colors shadow-lg shadow-emerald-600/20"
+                className="px-5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-2 transition-colors"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {estaAplicando

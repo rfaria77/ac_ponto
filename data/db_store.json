@@ -6,72 +6,72 @@
       "cargo": "Auxiliar de coletas",
       "departamento": "Operações / Coletas",
       "salarioBase": 1800,
-      "saldoAnteriorBancoMinutos": 1423,
-      "dataInicioSaldo": "01/09/2026",
-      "observacaoSaldo": "Saldo inicial padrão",
+      "saldoAnteriorBancoMinutos": 1438,
+      "dataInicioSaldo": "01/12/2026",
+      "observacaoSaldo": "Saldo atualizado após fechamento de 11/2026",
       "senha": "rt160320",
       "primeiroAcesso": false,
       "escalaId": "ESC_1793037592396",
       "horarioTrabalho": {
-        "almocoRetorno": "13:00",
+        "saida": "17:00",
         "sabadoAtivo": false,
-        "almocoSaida": "12:00",
+        "entrada": "08:00",
+        "sabadoEntrada": "08:00",
         "diasSemanaConfig": {
-          "Qui": {
-            "almocoRetorno": "14:00",
-            "ativo": true,
-            "almocoSaida": "12:00",
-            "entrada": "08:30",
-            "saida": "19:00"
-          },
-          "Ter": {
-            "saida": "19:00",
-            "entrada": "08:30",
-            "almocoSaida": "12:00",
-            "ativo": true,
-            "almocoRetorno": "14:00"
-          },
-          "Qua": {
+          "Sex": {
             "almocoSaida": "11:00",
-            "saida": "17:00",
-            "ativo": true,
-            "almocoRetorno": "13:00",
-            "entrada": "06:00"
-          },
-          "Sáb": {
-            "ativo": false,
-            "almocoSaida": "12:00",
-            "entrada": "08:00",
-            "almocoRetorno": "12:00",
-            "saida": "12:00"
-          },
-          "Seg": {
             "almocoRetorno": "13:00",
             "saida": "17:00",
             "ativo": true,
-            "almocoSaida": "11:00",
             "entrada": "06:00"
           },
           "Dom": {
+            "saida": "12:00",
+            "ativo": false,
+            "almocoRetorno": "12:00",
+            "entrada": "08:00",
+            "almocoSaida": "12:00"
+          },
+          "Qua": {
+            "entrada": "06:00",
+            "ativo": true,
+            "saida": "17:00",
+            "almocoRetorno": "13:00",
+            "almocoSaida": "11:00"
+          },
+          "Ter": {
+            "entrada": "08:30",
             "almocoSaida": "12:00",
+            "saida": "19:00",
+            "ativo": true,
+            "almocoRetorno": "14:00"
+          },
+          "Sáb": {
+            "ativo": false,
             "saida": "12:00",
             "entrada": "08:00",
             "almocoRetorno": "12:00",
-            "ativo": false
+            "almocoSaida": "12:00"
           },
-          "Sex": {
+          "Qui": {
+            "almocoRetorno": "14:00",
+            "ativo": true,
+            "saida": "19:00",
+            "entrada": "08:30",
+            "almocoSaida": "12:00"
+          },
+          "Seg": {
+            "entrada": "06:00",
             "almocoRetorno": "13:00",
             "ativo": true,
-            "entrada": "06:00",
-            "almocoSaida": "11:00",
-            "saida": "17:00"
+            "saida": "17:00",
+            "almocoSaida": "11:00"
           }
         },
-        "saida": "17:00",
+        "almocoRetorno": "13:00",
+        "almocoSaida": "12:00",
         "sabadoSaida": "12:00",
-        "sabadoEntrada": "08:00",
-        "diferenciarPorDia": true,
-        "entrada": "08:00"
+        "diferenciarPorDia": true
       },
       "fotoCadastro": "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=400&auto=format&fit=crop&q=80",
       "localPermitido": {
@@ -81,25 +81,175 @@
         "lon": -46.633308
       },
       "mustChangePassword": false,
-      "email": "thais.souza@ac-saude.com.br"
+      "email": "thais.souza@ac-saude.com.br",
+      "historicoEscalas": [
+        {
+          "observacao": "Escala inicial cadastrada",
+          "horario": {
+            "sabadoSaida": "12:00",
+            "entrada": "08:00",
+            "sabadoEntrada": "08:00",
+            "diasSemanaConfig": {
+              "Ter": {
+                "almocoSaida": "12:00",
+                "entrada": "08:30",
+                "saida": "19:00",
+                "ativo": true,
+                "almocoRetorno": "14:00"
+              },
+              "Qua": {
+                "almocoRetorno": "13:00",
+                "almocoSaida": "11:00",
+                "ativo": true,
+                "saida": "17:00",
+                "entrada": "06:00"
+              },
+              "Dom": {
+                "saida": "12:00",
+                "ativo": false,
+                "entrada": "08:00",
+                "almocoRetorno": "12:00",
+                "almocoSaida": "12:00"
+              },
+              "Sex": {
+                "almocoSaida": "11:00",
+                "almocoRetorno": "13:00",
+                "saida": "17:00",
+                "ativo": true,
+                "entrada": "06:00"
+              },
+              "Seg": {
+                "saida": "17:00",
+                "ativo": true,
+                "almocoRetorno": "13:00",
+                "almocoSaida": "11:00",
+                "entrada": "06:00"
+              },
+              "Qui": {
+                "entrada": "08:30",
+                "almocoSaida": "12:00",
+                "ativo": true,
+                "saida": "19:00",
+                "almocoRetorno": "14:00"
+              },
+              "Sáb": {
+                "entrada": "08:00",
+                "ativo": false,
+                "saida": "12:00",
+                "almocoSaida": "12:00",
+                "almocoRetorno": "12:00"
+              }
+            },
+            "saida": "17:00",
+            "almocoSaida": "12:00",
+            "diferenciarPorDia": true,
+            "almocoRetorno": "13:00",
+            "sabadoAtivo": false
+          },
+          "dataInicio": "01/01/2020",
+          "id": "VIG_BASE_FUNC_001",
+          "nomeEscala": "Escala Anterior",
+          "criadoEm": "2020-01-01T00:00:00.000Z",
+          "escalaId": "ESC_1793037592396"
+        },
+        {
+          "dataInicio": "16/12/2026",
+          "observacao": "Vínculo em lote",
+          "horario": {
+            "saida": "17:00",
+            "sabadoAtivo": false,
+            "diferenciarPorDia": true,
+            "diasSemanaConfig": {
+              "Ter": {
+                "entrada": "08:00",
+                "almocoRetorno": "13:30",
+                "ativo": true,
+                "saida": "18:24",
+                "almocoSaida": "11:30"
+              },
+              "Dom": {
+                "saida": "12:00",
+                "ativo": false,
+                "entrada": "08:00",
+                "almocoRetorno": "12:00",
+                "almocoSaida": "12:00"
+              },
+              "Sex": {
+                "entrada": "06:36",
+                "saida": "17:00",
+                "ativo": true,
+                "almocoRetorno": "13:30",
+                "almocoSaida": "11:30"
+              },
+              "Qua": {
+                "entrada": "06:36",
+                "saida": "17:00",
+                "ativo": true,
+                "almocoSaida": "11:30",
+                "almocoRetorno": "13:30"
+              },
+              "Qui": {
+                "almocoSaida": "11:30",
+                "almocoRetorno": "13:30",
+                "entrada": "08:00",
+                "saida": "18:24",
+                "ativo": true
+              },
+              "Sáb": {
+                "almocoRetorno": "12:00",
+                "ativo": false,
+                "saida": "12:00",
+                "almocoSaida": "12:00",
+                "entrada": "08:00"
+              },
+              "Seg": {
+                "ativo": true,
+                "saida": "17:00",
+                "entrada": "06:36",
+                "almocoSaida": "11:30",
+                "almocoRetorno": "13:30"
+              }
+            },
+            "almocoSaida": "12:00",
+            "sabadoEntrada": "08:00",
+            "sabadoSaida": "12:00",
+            "entrada": "08:00",
+            "almocoRetorno": "13:00"
+          },
+          "id": "VIG_FUNC_001_1797363690120_cqoe",
+          "criadoEm": "2026-12-15T19:41:30.120Z",
+          "escalaId": "ESC_1797258309406",
+          "nomeEscala": "Clinica"
+        }
+      ],
+      "historicoBancoFechamentos": {
+        "11/2026": {
+          "bancoCreditosMinutos": 215,
+          "aplicadoEm": "2026-12-04T18:47:54.568Z",
+          "bancoDebitosMinutos": 232,
+          "saldoAtualizadoMinutos": 1438,
+          "saldoLiquidoMesMinutos": -17,
+          "saldoAnteriorMinutos": 1455
+        }
+      }
     },
     {
       "mustChangePassword": true,
-      "dataInicioSaldo": "01/09/2026",
+      "dataInicioSaldo": "01/12/2026",
       "escalaId": "ESC_1793037735089",
       "departamento": "Administrativo",
       "cargo": "Assistente Administrativo",
       "id": "FUNC_003",
       "fotoCadastro": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80",
       "horarioTrabalho": {
-        "diferenciarPorDia": false,
-        "saida": "17:00",
-        "sabadoEntrada": "08:00",
+        "almocoRetorno": "12:12",
         "sabadoAtivo": false,
-        "almocoSaida": "11:00",
-        "entrada": "07:00",
+        "saida": "17:00",
+        "diferenciarPorDia": false,
         "sabadoSaida": "12:00",
-        "almocoRetorno": "12:12"
+        "sabadoEntrada": "08:00",
+        "entrada": "07:00",
+        "almocoSaida": "11:00"
       },
       "primeiroAcesso": false,
       "nome": "Amanda Inácio Medeiros Silva",
@@ -112,11 +262,59 @@
       },
       "email": "amanda.silva@ac-saude.com.br",
       "salarioBase": 2160.8,
-      "saldoAnteriorBancoMinutos": 1389,
-      "observacaoSaldo": "Saldo inicial padrão"
+      "saldoAnteriorBancoMinutos": 972,
+      "observacaoSaldo": "Saldo atualizado após fechamento de 11/2026",
+      "historicoEscalas": [
+        {
+          "horario": {
+            "almocoRetorno": "12:12",
+            "entrada": "07:00",
+            "almocoSaida": "11:00",
+            "sabadoSaida": "12:00",
+            "diferenciarPorDia": false,
+            "sabadoAtivo": false,
+            "sabadoEntrada": "08:00",
+            "saida": "17:00"
+          },
+          "nomeEscala": "Escala Anterior",
+          "id": "VIG_BASE_FUNC_003",
+          "observacao": "Escala inicial cadastrada",
+          "escalaId": "ESC_1793037735089",
+          "criadoEm": "2020-01-01T00:00:00.000Z",
+          "dataInicio": "01/01/2020"
+        },
+        {
+          "horario": {
+            "almocoSaida": "11:00",
+            "saida": "17:00",
+            "almocoRetorno": "12:36",
+            "diferenciarPorDia": false,
+            "sabadoSaida": "12:00",
+            "entrada": "07:00",
+            "sabadoEntrada": "08:00",
+            "sabadoAtivo": false
+          },
+          "dataInicio": "16/12/2026",
+          "observacao": "Vínculo em lote",
+          "escalaId": "ESC_1797258360462",
+          "criadoEm": "2026-12-15T19:41:43.391Z",
+          "nomeEscala": "Administrativo",
+          "id": "VIG_FUNC_003_1797363703391_0elp"
+        }
+      ],
+      "historicoBancoFechamentos": {
+        "11/2026": {
+          "bancoCreditosMinutos": 299,
+          "bancoDebitosMinutos": 849,
+          "saldoAtualizadoMinutos": 972,
+          "saldoLiquidoMesMinutos": -550,
+          "aplicadoEm": "2026-12-04T18:48:08.673Z",
+          "saldoAnteriorMinutos": 1522
+        }
+      }
     },
     {
-      "observacaoSaldo": "Saldo inicial padrão",
+      "observacaoSaldo": "Saldo atualizado após fechamento de 11/2026",
       "fotoCadastro": "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=400&auto=format&fit=crop&q=80",
       "cargo": "Técnico em segurança do Trabalho JR",
       "nome": "Denise Cristina Fernandes Costa Felip",
@@ -129,51 +327,130 @@
       "escalaId": "ESC_1793037787020",
       "departamento": "Segurança do Trabalho",
       "horarioTrabalho": {
-        "saida": "17:18",
+        "sabadoEntrada": "08:00",
+        "entrada": "07:00",
         "sabadoSaida": "12:00",
         "almocoSaida": "12:00",
         "sabadoAtivo": false,
-        "entrada": "07:00",
-        "sabadoEntrada": "08:00",
+        "saida": "17:18",
         "diferenciarPorDia": false,
         "almocoRetorno": "13:30"
       },
-      "saldoAnteriorBancoMinutos": 1035,
+      "saldoAnteriorBancoMinutos": 1070,
       "senha": "123456De",
       "primeiroAcesso": false,
       "id": "FUNC_004",
       "email": "denise.felip@ac-saude.com.br",
       "salarioBase": 2500,
       "mustChangePassword": true,
-      "dataInicioSaldo": "01/09/2026"
+      "dataInicioSaldo": "01/12/2026",
+      "historicoEscalas": [
+        {
+          "observacao": "Escala inicial cadastrada",
+          "id": "VIG_BASE_FUNC_004",
+          "dataInicio": "01/01/2020",
+          "horario": {
+            "sabadoAtivo": false,
+            "almocoRetorno": "13:30",
+            "diferenciarPorDia": false,
+            "sabadoSaida": "12:00",
+            "sabadoEntrada": "08:00",
+            "saida": "17:18",
+            "entrada": "07:00",
+            "almocoSaida": "12:00"
+          },
+          "nomeEscala": "Escala Anterior",
+          "criadoEm": "2020-01-01T00:00:00.000Z",
+          "escalaId": "ESC_1793037787020"
+        },
+        {
+          "dataInicio": "16/12/2026",
+          "id": "VIG_FUNC_004_1797363660952_q26q",
+          "observacao": "Vínculo em lote",
+          "escalaId": "ESC_1797258041404",
+          "criadoEm": "2026-12-15T19:41:00.952Z",
+          "horario": {
+            "saida": "17:18",
+            "entrada": "07:24",
+            "sabadoAtivo": false,
+            "almocoRetorno": "12:30",
+            "almocoSaida": "11:00",
+            "sabadoEntrada": "08:00",
+            "diferenciarPorDia": false,
+            "sabadoSaida": "12:00"
+          },
+          "nomeEscala": "Segurança do Trabalho"
+        }
+      ],
+      "historicoBancoFechamentos": {
+        "11/2026": {
+          "bancoDebitosMinutos": 181,
+          "saldoAtualizadoMinutos": 1070,
+          "bancoCreditosMinutos": 161,
+          "saldoLiquidoMesMinutos": -20,
+          "saldoAnteriorMinutos": 1090,
+          "aplicadoEm": "2026-12-04T18:48:00.785Z"
+        }
+      }
     },
     {
       "senha": "2029",
       "escalaId": "ESC_1793037592396",
       "id": "FUNC_1793187899578",
-      "dataInicioSaldo": "01/09/2026",
+      "dataInicioSaldo": "01/12/2026",
       "nome": "Bruna Rocha Maciel",
       "salarioBase": 1621,
-      "saldoAnteriorBancoMinutos": 0,
+      "saldoAnteriorBancoMinutos": 598,
       "primeiroAcesso": false,
       "departamento": "Segurança do Trabalho",
-      "observacaoSaldo": "Saldo acumulado prévio à implantação do sistema",
+      "observacaoSaldo": "Saldo atualizado após fechamento de 11/2026",
       "cargo": "Auxiliar de Segurança do Trabalho",
       "horarioTrabalho": {
+        "diferenciarPorDia": true,
+        "almocoSaida": "12:00",
+        "sabadoSaida": "12:00",
         "diasSemanaConfig": {
+          "Ter": {
+            "almocoRetorno": "14:00",
+            "entrada": "08:30",
+            "saida": "19:00",
+            "ativo": true,
+            "almocoSaida": "12:00"
+          },
+          "Sáb": {
+            "ativo": false,
+            "saida": "12:00",
+            "almocoSaida": "12:00",
+            "entrada": "08:00",
+            "almocoRetorno": "12:00"
+          },
           "Dom": {
             "almocoSaida": "12:00",
+            "entrada": "08:00",
             "saida": "12:00",
             "ativo": false,
-            "almocoRetorno": "12:00",
-            "entrada": "08:00"
+            "almocoRetorno": "12:00"
           },
           "Sex": {
             "almocoSaida": "11:00",
-            "ativo": true,
             "entrada": "06:00",
+            "ativo": true,
             "saida": "17:00",
             "almocoRetorno": "13:00"
+          },
+          "Qua": {
+            "entrada": "06:00",
+            "almocoRetorno": "13:00",
+            "ativo": true,
+            "saida": "17:00",
+            "almocoSaida": "11:00"
+          },
+          "Qui": {
+            "ativo": true,
+            "saida": "19:00",
+            "almocoSaida": "12:00",
+            "entrada": "08:30",
+            "almocoRetorno": "14:00"
           },
           "Seg": {
             "saida": "17:00",
@@ -181,44 +458,163 @@
             "almocoSaida": "11:00",
             "entrada": "06:00",
             "almocoRetorno": "13:00"
-          },
-          "Qua": {
-            "saida": "17:00",
-            "entrada": "06:00",
-            "almocoSaida": "11:00",
-            "ativo": true,
-            "almocoRetorno": "13:00"
-          },
-          "Qui": {
-            "almocoSaida": "12:00",
-            "ativo": true,
-            "entrada": "08:30",
-            "almocoRetorno": "14:00",
-            "saida": "19:00"
-          },
-          "Sáb": {
-            "ativo": false,
-            "almocoSaida": "12:00",
-            "almocoRetorno": "12:00",
-            "saida": "12:00",
-            "entrada": "08:00"
-          },
-          "Ter": {
-            "saida": "19:00",
-            "almocoRetorno": "14:00",
-            "almocoSaida": "12:00",
-            "entrada": "08:30",
-            "ativo": true
           }
         },
-        "diferenciarPorDia": true,
-        "almocoRetorno": "13:00",
-        "saida": "17:00",
+        "entrada": "08:00",
         "sabadoEntrada": "08:00",
-        "sabadoSaida": "12:00",
+        "saida": "17:00",
         "sabadoAtivo": false,
-        "almocoSaida": "12:00",
-        "entrada": "08:00"
+        "almocoRetorno": "13:00"
+      },
+      "historicoEscalas": [
+        {
+          "dataInicio": "01/01/2020",
+          "observacao": "Escala inicial cadastrada",
+          "horario": {
+            "sabadoAtivo": false,
+            "entrada": "08:00",
+            "saida": "17:00",
+            "diasSemanaConfig": {
+              "Seg": {
+                "saida": "17:00",
+                "ativo": true,
+                "almocoRetorno": "13:00",
+                "entrada": "06:00",
+                "almocoSaida": "11:00"
+              },
+              "Qui": {
+                "ativo": true,
+                "saida": "19:00",
+                "almocoRetorno": "14:00",
+                "entrada": "08:30",
+                "almocoSaida": "12:00"
+              },
+              "Sáb": {
+                "almocoSaida": "12:00",
+                "entrada": "08:00",
+                "almocoRetorno": "12:00",
+                "ativo": false,
+                "saida": "12:00"
+              },
+              "Ter": {
+                "entrada": "08:30",
+                "almocoRetorno": "14:00",
+                "saida": "19:00",
+                "ativo": true,
+                "almocoSaida": "12:00"
+              },
+              "Qua": {
+                "saida": "17:00",
+                "ativo": true,
+                "almocoSaida": "11:00",
+                "almocoRetorno": "13:00",
+                "entrada": "06:00"
+              },
+              "Sex": {
+                "saida": "17:00",
+                "ativo": true,
+                "almocoRetorno": "13:00",
+                "entrada": "06:00",
+                "almocoSaida": "11:00"
+              },
+              "Dom": {
+                "almocoRetorno": "12:00",
+                "almocoSaida": "12:00",
+                "ativo": false,
+                "saida": "12:00",
+                "entrada": "08:00"
+              }
+            },
+            "diferenciarPorDia": true,
+            "sabadoEntrada": "08:00",
+            "almocoRetorno": "13:00",
+            "sabadoSaida": "12:00",
+            "almocoSaida": "12:00"
+          },
+          "id": "VIG_BASE_FUNC_1793187899578",
+          "nomeEscala": "Escala Anterior",
+          "escalaId": "ESC_1793037592396",
+          "criadoEm": "2020-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "VIG_FUNC_1793187899578_1797363690120_78o6",
+          "horario": {
+            "diasSemanaConfig": {
+              "Qui": {
+                "entrada": "08:00",
+                "saida": "18:24",
+                "ativo": true,
+                "almocoRetorno": "13:30",
+                "almocoSaida": "11:30"
+              },
+              "Seg": {
+                "almocoRetorno": "13:30",
+                "almocoSaida": "11:30",
+                "entrada": "06:36",
+                "ativo": true,
+                "saida": "17:00"
+              },
+              "Dom": {
+                "entrada": "08:00",
+                "almocoRetorno": "12:00",
+                "saida": "12:00",
+                "ativo": false,
+                "almocoSaida": "12:00"
+              },
+              "Sex": {
+                "ativo": true,
+                "saida": "17:00",
+                "almocoSaida": "11:30",
+                "almocoRetorno": "13:30",
+                "entrada": "06:36"
+              },
+              "Qua": {
+                "saida": "17:00",
+                "ativo": true,
+                "almocoRetorno": "13:30",
+                "almocoSaida": "11:30",
+                "entrada": "06:36"
+              },
+              "Sáb": {
+                "almocoRetorno": "12:00",
+                "entrada": "08:00",
+                "saida": "12:00",
+                "ativo": false,
+                "almocoSaida": "12:00"
+              },
+              "Ter": {
+                "almocoRetorno": "13:30",
+                "ativo": true,
+                "saida": "18:24",
+                "almocoSaida": "11:30",
+                "entrada": "08:00"
+              }
+            },
+            "sabadoEntrada": "08:00",
+            "sabadoAtivo": false,
+            "almocoRetorno": "13:00",
+            "almocoSaida": "12:00",
+            "diferenciarPorDia": true,
+            "entrada": "08:00",
+            "sabadoSaida": "12:00",
+            "saida": "17:00"
+          },
+          "nomeEscala": "Clinica",
+          "dataInicio": "16/12/2026",
+          "escalaId": "ESC_1797258309406",
+          "criadoEm": "2026-12-15T19:41:30.120Z",
+          "observacao": "Vínculo em lote"
+        }
+      ],
+      "historicoBancoFechamentos": {
+        "11/2026": {
+          "aplicadoEm": "2026-12-04T18:48:04.783Z",
+          "bancoDebitosMinutos": 98,
+          "saldoAnteriorMinutos": 119,
+          "bancoCreditosMinutos": 577,
+          "saldoLiquidoMesMinutos": 479,
+          "saldoAtualizadoMinutos": 598
+        }
       }
     }
   ],
@@ -345,9 +741,91 @@
   "comprovantesPonto": [],
   "registrosPonto": [],
   "sedeConfig": {
-    "nome": "Sede Tupaciguara MG — Rua Modesto Alves Prudente, 266, Primavera",
-    "lat": -18.59969,
-    "lon": -48.016335,
-    "raioMaximoMetros": 150
+    "nome": "A&C",
+    "lat": -18.605461,
+    "lon": -48.690015,
+    "raioMaximoMetros": 85,
+    "exigirLocalizacaoObrigatoria": true
+  },
+  "criteriosArmazenados": {
+    "limiteDiarioBancoMinutos": 120,
+    "fatorBancoHoras": 1,
+    "sabadoNoBanco": true,
+    "limiteSabadoBancoMinutos": 120,
+    "percentualHESabadoExcedente": 50,
+    "minimoIntervaloAlmocoMinutos": 60,
+    "percentualAlmocoSuprimido": 50,
+    "percentualHEAcima2h": 50,
+    "percentualDomingoFeriado": 100,
+    "percentualAdicionalNoturno": 20,
+    "toleranciaMinutos": 10,
+    "jornadaPadraoMinutos": 480,
+    "sabadoComoDSR": true,
+    "feriadosFixos": [
+      {
+        "descricao": "Confraternização Universal (Ano Novo)",
+        "tipo": "Nacional",
+        "mes": 1,
+        "dia": 1,
+        "id": "FER_01_01"
+      },
+      {
+        "dia": 21,
+        "tipo": "Nacional",
+        "id": "FER_21_04",
+        "mes": 4,
+        "descricao": "Tiradentes"
+      },
+      {
+        "id": "FER_01_05",
+        "dia": 1,
+        "tipo": "Nacional",
+        "mes": 5,
+        "descricao": "Dia Mundial do Trabalho"
+      },
+      {
+        "descricao": "Independência do Brasil",
+        "mes": 9,
+        "id": "FER_07_09",
+        "dia": 7,
+        "tipo": "Nacional"
+      },
+      {
+        "descricao": "Nossa Senhora Aparecida (Padroeira do Brasil)",
+        "dia": 12,
+        "id": "FER_12_10",
+        "mes": 10,
+        "tipo": "Nacional"
+      },
+      {
+        "descricao": "Finados",
+        "id": "FER_02_11",
+        "dia": 2,
+        "tipo": "Nacional",
+        "mes": 11
+      },
+      {
+        "id": "FER_15_11",
+        "tipo": "Nacional",
+        "dia": 15,
+        "descricao": "Proclamação da República",
+        "mes": 11
+      },
+      {
+        "dia": 20,
+        "id": "FER_20_11",
+        "mes": 11,
+        "tipo": "Nacional",
+        "descricao": "Dia Nacional de Zumbi e da Consciência Negra"
+      },
+      {
+        "tipo": "Nacional",
+        "mes": 12,
+        "id": "FER_25_12",
+        "dia": 25,
+        "descricao": "Natal"
+      }
+    ],
+    "id": "criterios"
   }
 }

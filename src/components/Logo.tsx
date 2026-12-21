@@ -67,7 +67,7 @@ export function Logo({ className = "", showText = true, logoUrl, size = "md" }: 
   if (!imgErro && srcAtivo) {
     return (
       <div
-        className={`inline-flex items-center justify-center bg-white shadow-lg border border-slate-200/80 shrink-0 ${sizeStyles.box} ${className}`}
+        className={`inline-flex items-center justify-center bg-[#f4f9fd] shadow-sm ring-1 ring-sky-400/20 border border-white/60 shrink-0 ${sizeStyles.box} ${className}`}
       >
         <img
           src={srcAtivo}
@@ -81,7 +81,7 @@ export function Logo({ className = "", showText = true, logoUrl, size = "md" }: 
 
   return (
     <div
-      className={`inline-flex items-center justify-center bg-white shadow-lg border border-slate-200/80 shrink-0 ${sizeStyles.box} ${className}`}
+      className={`inline-flex items-center justify-center bg-[#f4f9fd] shadow-sm ring-1 ring-sky-400/20 border border-white/60 shrink-0 ${sizeStyles.box} ${className}`}
     >
       <WaveEmblemSVG className={`${sizeStyles.icon} shrink-0`} />
       {showText && (
@@ -105,7 +105,7 @@ export function LogoIcon({ className = "w-10 h-10", logoUrl }: { className?: str
 
   if (logoUrl && !imgErro) {
     return (
-      <div className={`overflow-hidden rounded-xl bg-white p-1 flex items-center justify-center border border-slate-200/80 ${className}`}>
+      <div className={`overflow-hidden rounded-xl bg-[#f4f9fd] p-1 flex items-center justify-center ring-1 ring-sky-400/20 border border-white/60 ${className}`}>
         <img
           src={logoUrl}
           alt="Logo A&C"
@@ -117,7 +117,7 @@ export function LogoIcon({ className = "w-10 h-10", logoUrl }: { className?: str
   }
 
   return (
-    <div className={`rounded-xl bg-white p-1.5 flex items-center justify-center shadow-md border border-slate-200/80 ${className}`}>
+    <div className={`rounded-xl bg-[#f4f9fd] p-1.5 flex items-center justify-center shadow-sm ring-1 ring-sky-400/20 border border-white/60 ${className}`}>
       <WaveEmblemSVG className="w-full h-full" />
     </div>
   );

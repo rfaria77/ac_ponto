@@ -6292,7 +6292,7 @@ export default function App() {
                               }}
                               className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-semibold transition-colors flex items-center gap-1 text-[11px]"
                             >
-                              <Clock className="w-3 h-3 text-teal-400" /> Ponto
+                              <Clock className="w-3 h-3 text-sky-400" /> Ponto
                             </button>
 
                             <button
@@ -6850,7 +6850,7 @@ export default function App() {
                           <div
                             className={`w-12 h-12 rounded-2xl flex items-center justify-center font-bold shrink-0 ${
                               solic.tipo?.includes("Atestado")
-                                ? "bg-purple-500/15 border border-purple-500/30 text-purple-400"
+                                ? "bg-sky-500/15 border border-sky-500/30 text-sky-400"
                                 : "bg-sky-500/15 border border-sky-500/30 text-sky-400"
                             }`}
                           >
@@ -6889,7 +6889,7 @@ export default function App() {
                           <span className="text-slate-400 uppercase tracking-wider font-bold text-[10px]">Tipo de Solicitação</span>
                           <div className="text-white font-bold text-sm">{solic.tipo}</div>
                           {solic.diasAfastamento && (
-                            <div className="text-purple-300 font-medium">Afastamento de {solic.diasAfastamento} dia(s)</div>
+                            <div className="text-sky-300 font-medium">Afastamento de {solic.diasAfastamento} dia(s)</div>
                           )}
                           {solic.campoBatida && (
                             <div className="text-sky-300 font-medium">Campo: {solic.campoBatida} ({solic.horarioSugerido})</div>
@@ -7202,7 +7202,7 @@ export default function App() {
                     </div>
 
                     <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800/80 space-y-1">
-                      <div className="flex items-center gap-2 text-indigo-400 font-bold">
+                      <div className="flex items-center gap-2 text-sky-400 font-bold">
                         <Calendar className="w-3.5 h-3.5" /> Sábados (2h Banco + HE 50%)
                       </div>
                       <p className="text-[11px] text-slate-400 leading-relaxed">
@@ -7220,7 +7220,7 @@ export default function App() {
                     </div>
 
                     <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800/80 space-y-1">
-                      <div className="flex items-center gap-2 text-yellow-400 font-bold">
+                      <div className="flex items-center gap-2 text-amber-400 font-bold">
                         <Sun className="w-3.5 h-3.5" /> Domingos e Feriados (100%)
                       </div>
                       <p className="text-[11px] text-slate-400 leading-relaxed">
@@ -7354,7 +7354,7 @@ export default function App() {
                 </button>
                 <button
                   onClick={handleSalvarFechamento}
-                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-md shadow-emerald-600/20 flex items-center gap-1.5 transition-all"
+                  className="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors"
                 >
                   <Check className="w-3.5 h-3.5" /> Salvar Fechamento
                 </button>
@@ -7469,11 +7469,11 @@ export default function App() {
 
               {/* 6. Adicional Noturno */}
               <div className="bg-slate-900 border border-slate-800/80 rounded-2xl p-4 shadow-lg space-y-1">
-                <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider block">Adicional Noturno (22h-05h)</span>
-                <div className="text-lg font-black text-indigo-300 font-mono">
+                <span className="text-[10px] font-bold text-sky-400 uppercase tracking-wider block">Adicional Noturno (22h-05h)</span>
+                <div className="text-lg font-black text-sky-300 font-mono">
                   {minutosParaTextoExtenso(fechamentoAtual.totalAdicionalNoturnoMinutos, false)}
                 </div>
-                <span className="text-[10px] text-indigo-400/80 font-bold block">
+                <span className="text-[10px] text-sky-400/80 font-bold block">
                   R$ {(fechamentoAtual.valorEstimadoAdicNoturno || 0).toFixed(2)}
                 </span>
               </div>
@@ -7558,7 +7558,7 @@ export default function App() {
                   <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Banco / Atestado</span>
                   <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" /> HE 50%</span>
                   <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> HE 100%</span>
-                  <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-indigo-500 inline-block" /> Noturno</span>
+                  <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" /> Noturno</span>
                 </div>
               </div>
 
@@ -7658,7 +7658,7 @@ export default function App() {
                               value={d.entrada3 || ""}
                               onChange={(e) => handleAtualizarBatidaDia(index, "entrada3", e.target.value)}
                               placeholder="--:--"
-                              className="w-16 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-indigo-300 text-center focus:border-indigo-500 focus:outline-none"
+                              className="w-16 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-sky-300 text-center focus:border-sky-500 focus:outline-none"
                             />
                           </td>
                           <td className="py-2 px-2">
@@ -7667,7 +7667,7 @@ export default function App() {
                               value={d.saida3 || ""}
                               onChange={(e) => handleAtualizarBatidaDia(index, "saida3", e.target.value)}
                               placeholder="--:--"
-                              className="w-16 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-indigo-300 text-center focus:border-indigo-500 focus:outline-none"
+                              className="w-16 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-sky-300 text-center focus:border-sky-500 focus:outline-none"
                             />
                           </td>
                           <td className="py-2 px-3 text-center text-white font-bold">
@@ -7714,7 +7714,7 @@ export default function App() {
                           </td>
                           <td className="py-2 px-3 text-center">
                             {!ehFeriasDia && d.minutosNoturnos ? (
-                              <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-500/10 text-indigo-300">
+                              <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-sky-500/10 text-sky-300">
                                 {minutosParaHora(d.minutosNoturnos)}
                               </span>
                             ) : (
@@ -7797,8 +7797,8 @@ export default function App() {
                                   onClick={() => handleAplicarAtestadoEspelho(index, "ferias")}
                                   className={`px-1.5 py-0.5 rounded border text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer ${
                                     ehFeriasDia
-                                      ? "bg-cyan-600 text-white border-cyan-400 shadow-sm"
-                                      : "bg-cyan-600/20 hover:bg-cyan-600 text-cyan-300 hover:text-white border-cyan-500/30"
+                                      ? "bg-sky-600 text-white border-sky-400 shadow-sm"
+                                      : "bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white border-sky-500/30"
                                   }`}
                                   title="Marcar este dia como Férias (não computado na folha)"
                                 >
@@ -7870,7 +7870,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handlePuxarDadosFolhaVisualParaFechamento(colaboradorSelecionadoId || colaboradores[0]?.id)}
-                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-emerald-600/30 flex items-center gap-2 transition-all cursor-pointer"
+                className="px-5 py-2.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" /> Puxar Dados da Folha Visual & Calcular
               </button>
@@ -7972,7 +7972,7 @@ export default function App() {
                       </div>
                       <div className="flex justify-between">
                         <span className="text-slate-400">Adic. Noturno:</span>
-                        <span className="text-indigo-300 font-bold">{minutosParaTextoExtenso(item.fechamento.totalAdicionalNoturnoMinutos, false)}</span>
+                        <span className="text-sky-300 font-bold">{minutosParaTextoExtenso(item.fechamento.totalAdicionalNoturnoMinutos, false)}</span>
                       </div>
                       {(item.fechamento.diasAtestado || 0) > 0 && (
                         <div className="flex justify-between">
@@ -8100,7 +8100,7 @@ export default function App() {
               <div className="space-y-3 text-xs">
                 {/* 1. Noturno */}
                 <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-start gap-3.5">
-                  <div className="w-8 h-8 rounded-xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shrink-0">
+                  <div className="w-8 h-8 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
                     <Moon className="w-4 h-4" />
                   </div>
                   <div className="space-y-1">
@@ -8108,7 +8108,7 @@ export default function App() {
                     <p className="text-slate-400 leading-relaxed font-sans">
                       "Antes das 05:00 horas e dps das 22:00h tem que contar o total de horas para pagarmos;"
                     </p>
-                    <span className="inline-block text-[11px] text-indigo-300 font-mono bg-indigo-500/10 px-2 py-0.5 rounded">
+                    <span className="inline-block text-[11px] text-sky-300 font-mono bg-sky-500/10 px-2 py-0.5 rounded">
                       Janela ativa: 22:00 às 05:00 (+{criterios.percentualAdicionalNoturno}% sobre a hora normal)
                     </span>
                   </div>
@@ -8187,7 +8187,7 @@ export default function App() {
                   return (
                     <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-start justify-between gap-3.5">
                       <div className="flex items-start gap-3.5">
-                        <div className="w-8 h-8 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
+                        <div className="w-8 h-8 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
                           <CalendarClock className="w-4 h-4" />
                         </div>
                         <div className="space-y-1.5">
@@ -8196,7 +8196,7 @@ export default function App() {
                             "Aplica automaticamente sábado como DSR (hora trabalhada paga a 100%) para as escalas 5x2. Outras escalas (6x1, 12x36, etc.) mantêm sua regra própria ou podem ser configuradas individualmente na Gestão de Escalas."
                           </p>
                           <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                            <span className="inline-block text-[11px] text-cyan-300 font-mono bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded">
+                            <span className="inline-block text-[11px] text-sky-300 font-mono bg-sky-500/10 border border-sky-500/20 px-2 py-0.5 rounded">
                               {criterios.sabadoComoDSR ? "Regra global 5x2 ativada (100%)" : "Regra global 5x2 desativada"}
                             </span>
                             <span className="inline-block text-[11px] text-slate-300 font-mono bg-slate-900 border border-slate-700 px-2 py-0.5 rounded">
@@ -8235,7 +8235,7 @@ export default function App() {
                           }}
                           className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all border shrink-0 ${
                             criterios.sabadoComoDSR
-                              ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40 hover:bg-cyan-500/30"
+                              ? "bg-sky-500/20 text-sky-300 border-sky-500/40 hover:bg-sky-500/30"
                               : "bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700"
                           }`}
                         >
@@ -8244,7 +8244,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setAbaAtiva("escalas")}
-                          className="text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold underline underline-offset-2 transition-colors"
+                          className="text-[11px] text-sky-400 hover:text-sky-300 font-semibold underline underline-offset-2 transition-colors"
                         >
                           Gerenciar por Escala
                         </button>
@@ -8271,7 +8271,7 @@ export default function App() {
 
                 {/* 7. Excedente acima de 2h pago com 50% */}
                 <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-start gap-3.5">
-                  <div className="w-8 h-8 rounded-xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-400 shrink-0">
+                  <div className="w-8 h-8 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
                     <Plus className="w-4 h-4" />
                   </div>
                   <div className="space-y-1">
@@ -8279,7 +8279,7 @@ export default function App() {
                     <p className="text-slate-400 leading-relaxed font-sans">
                       "Daí tudo que ultrapassar as 2 horas do banco deve também ser pago acrescido dos 50%"
                     </p>
-                    <span className="inline-block text-[11px] text-purple-300 font-mono bg-purple-500/10 px-2 py-0.5 rounded">
+                    <span className="inline-block text-[11px] text-sky-300 font-mono bg-sky-500/10 px-2 py-0.5 rounded">
                       Excedente &gt; 2h não acumula no banco; vai direto para pagamento com acréscimo de 50%
                     </span>
                   </div>
@@ -8287,7 +8287,7 @@ export default function App() {
 
                 {/* 8. Domingos e Feriados a 100% */}
                 <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-start gap-3.5">
-                  <div className="w-8 h-8 rounded-xl bg-yellow-500/10 border border-yellow-500/30 flex items-center justify-center text-yellow-400 shrink-0">
+                  <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
                     <Sun className="w-4 h-4" />
                   </div>
                   <div className="space-y-1">
@@ -8295,7 +8295,7 @@ export default function App() {
                     <p className="text-slate-400 leading-relaxed font-sans">
                       "Se trabalhar domingo ou feriado sem a folga compensatória deverá ser pago 100%"
                     </p>
-                    <span className="inline-block text-[11px] text-yellow-300 font-mono bg-yellow-500/10 px-2 py-0.5 rounded">
+                    <span className="inline-block text-[11px] text-amber-300 font-mono bg-amber-500/10 px-2 py-0.5 rounded">
                       Trabalho em DSR/Feriado não compensado na semana é pago integralmente com acréscimo de 100%
                     </span>
                   </div>
@@ -8442,7 +8442,7 @@ export default function App() {
                     />
                     <button
                       type="submit"
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold shrink-0 cursor-pointer"
+                      className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl font-semibold shrink-0 cursor-pointer transition-colors"
                     >
                       Salvar
                     </button>
@@ -8604,7 +8604,7 @@ export default function App() {
                               <span className="font-bold text-white text-xs">{feriado.descricao}</span>
                               <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
                                 feriado.tipo === "Municipal"
-                                  ? "bg-purple-500/20 text-purple-300"
+                                  ? "bg-sky-500/20 text-sky-300"
                                   : feriado.tipo === "Estadual"
                                   ? "bg-sky-500/20 text-sky-300"
                                   : "bg-emerald-500/20 text-emerald-300"
@@ -8685,7 +8685,7 @@ export default function App() {
                       onClick={() => setFiltroTipoEscala(tipo.id)}
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
                         filtroTipoEscala === tipo.id
-                          ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
+                          ? "bg-sky-600 text-white"
                           : "bg-slate-950 text-slate-400 hover:text-white border border-slate-800"
                       }`}
                     >
@@ -8732,22 +8732,22 @@ export default function App() {
                     esc.cor === "emerald"
                       ? "border-emerald-500/30 hover:border-emerald-500/60"
                       : esc.cor === "purple"
-                      ? "border-purple-500/30 hover:border-purple-500/60"
+                      ? "border-sky-500/30 hover:border-sky-500/60"
                       : esc.cor === "amber"
                       ? "border-amber-500/30 hover:border-amber-500/60"
                       : esc.cor === "indigo"
-                      ? "border-indigo-500/30 hover:border-indigo-500/60"
+                      ? "border-sky-500/30 hover:border-sky-500/60"
                       : "border-sky-500/30 hover:border-sky-500/60";
 
                   const badgeCor =
                     esc.cor === "emerald"
                       ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
                       : esc.cor === "purple"
-                      ? "bg-purple-500/10 text-purple-400 border-purple-500/30"
+                      ? "bg-sky-500/10 text-sky-400 border-sky-500/30"
                       : esc.cor === "amber"
                       ? "bg-amber-500/10 text-amber-400 border-amber-500/30"
                       : esc.cor === "indigo"
-                      ? "bg-indigo-500/10 text-indigo-400 border-indigo-500/30"
+                      ? "bg-sky-500/10 text-sky-400 border-sky-500/30"
                       : "bg-sky-500/10 text-sky-400 border-sky-500/30";
 
                   return (
@@ -8838,10 +8838,10 @@ export default function App() {
                                 if (sabadoDSREscala) {
                                   return (
                                     <>
-                                      <span className="text-cyan-300 font-bold block font-sans">
+                                      <span className="text-sky-300 font-bold block font-sans">
                                         DSR (HE 100%)
                                       </span>
-                                      <span className="text-[10px] text-cyan-400/80 block mt-0.5 font-sans">
+                                      <span className="text-[10px] text-sky-400/80 block mt-0.5 font-sans">
                                         {typeof esc.horario.sabadoComoDSR === "boolean"
                                           ? "Definido na escala"
                                           : "Via critério 5x2"}
@@ -8855,7 +8855,7 @@ export default function App() {
                                       <span className="text-amber-300 font-bold block">
                                         {esc.horario.sabadoEntrada || "08:00"} às {esc.horario.sabadoSaida || "12:00"}
                                       </span>
-                                      <span className="text-[10px] text-indigo-300 block mt-0.5 font-sans">
+                                      <span className="text-[10px] text-sky-300 block mt-0.5 font-sans">
                                         Trabalho habitual
                                       </span>
                                     </>
@@ -8917,7 +8917,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleAbrirVincularColaboradores(esc)}
-                          className="w-full py-2 bg-emerald-600/10 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5"
+                          className="w-full py-2 bg-sky-600/10 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5"
                         >
                           <Link2 className="w-3.5 h-3.5" />
                           Vincular / Gerenciar Colaboradores ({vinculados.length})
@@ -8940,7 +8940,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleAbrirNovaEscala}
-                  className="px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold shadow-lg shadow-emerald-600/30"
+                  className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold transition-colors"
                 >
                   + Criar Nova Escala
                 </button>
@@ -9551,7 +9551,7 @@ export default function App() {
                           </label>
 
                           {formSabadoAtivo && (
-                            <span className="text-[11px] text-indigo-300 font-mono bg-indigo-950/60 border border-indigo-500/30 px-2 py-0.5 rounded">
+                            <span className="text-[11px] text-sky-300 font-mono bg-sky-950/60 border border-sky-500/30 px-2 py-0.5 rounded">
                               Sábado: 2h no Banco (1:1) + Excedente HE 50%
                             </span>
                           )}
@@ -9758,7 +9758,7 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => handleAbrirModalAlterarEscala([c.id], c.escalaId)}
-                                className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 text-[11px] font-bold flex items-center gap-1 shrink-0 transition-all cursor-pointer"
+                                className="px-2.5 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
                                 title="Mudar escala a partir de uma data específica"
                               >
                                 <Calendar className="w-3 h-3" /> Data
@@ -9806,7 +9806,7 @@ export default function App() {
                                 {h.sabadoAtivo ? (
                                   <>
                                     <span className="text-amber-300 font-bold block">{h.sabadoEntrada || "08:00"} às {h.sabadoSaida || "12:00"}</span>
-                                    <span className="text-[10px] text-indigo-300 block mt-1 font-sans">
+                                    <span className="text-[10px] text-sky-300 block mt-1 font-sans">
                                       Até 2h no Banco (1:1) + HE 50%
                                     </span>
                                   </>
@@ -10615,10 +10615,10 @@ export default function App() {
                   )}
 
                   {/* Regra de Sábado (Legislação 5x2 — DSR 100%) */}
-                  <div className="p-4 rounded-2xl bg-slate-950 border border-cyan-500/20 space-y-2.5">
+                  <div className="p-4 rounded-2xl bg-slate-950 border border-sky-500/20 space-y-2.5">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
-                        <label className="block text-xs font-bold text-cyan-300">
+                        <label className="block text-xs font-bold text-sky-300">
                           Regra de Sábado (Legislação 5x2)
                         </label>
                         <p className="text-[11px] text-slate-400 mt-0.5">
@@ -10628,7 +10628,7 @@ export default function App() {
                       <select
                         value={formEscalaSabadoComoDSR}
                         onChange={(e) => setFormEscalaSabadoComoDSR(e.target.value as "auto" | "sim" | "nao")}
-                        className="bg-slate-900 border border-cyan-500/30 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-cyan-400 shrink-0"
+                        className="bg-slate-900 border border-sky-500/30 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-sky-400 shrink-0"
                       >
                         <option value="auto">Seguir critério geral 5x2</option>
                         <option value="sim">Sempre DSR (HE 100%)</option>
@@ -10652,7 +10652,7 @@ export default function App() {
                         tipoEscala: formEscalaTipo,
                         criterios,
                       }) ? (
-                        <span className="text-cyan-300 font-semibold">Sábado como DSR (HE 100%)</span>
+                        <span className="text-sky-300 font-semibold">Sábado como DSR (HE 100%)</span>
                       ) : (
                         <span className="text-amber-300 font-semibold">Padrão (2h banco + HE 50%)</span>
                       )}
@@ -10690,7 +10690,7 @@ export default function App() {
                     </button>
                     <button
                       type="submit"
-                      className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-600/30 flex items-center gap-2"
+                      className="px-6 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-2 transition-colors"
                     >
                       <Check className="w-4 h-4" />
                       {escalaEditando ? "Salvar Alterações da Escala" : "Cadastrar Escala"}
@@ -10869,7 +10869,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleSalvarVinculoColaboradores}
-                        className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-600/30 flex items-center gap-1.5"
+                        className="px-5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
                       >
                         <Check className="w-4 h-4" /> Salvar Vínculos
                       </button>

@@ -21,14 +21,20 @@
   --color-slate-50: #f7fafd;
   --color-slate-100: #eff5fa;
   --color-slate-200: #dce6f0;
-  --color-slate-300: #bed0e2;
-  --color-slate-400: #8da9c4;
-  --color-slate-500: #60809e;
-  --color-slate-600: #3a5c7d;
+  --color-slate-300: #c7d7e7;
+  --color-slate-400: #9eb7cf;
+  --color-slate-500: #7b98b5;
+  --color-slate-600: #46688a;
   --color-slate-700: #1f4161;
   --color-slate-800: #142d45;
   --color-slate-900: #0a1c2e;
   --color-slate-950: #06121e;
+
+  /* Tokens explícitos da marca A&C */
+  --color-ac-light: #4bbdf0;
+  --color-ac-primary: #1e82c2;
+  --color-ac-deep: #126196;
+  --color-ac-petrol: #194d6d;
 }
 
 @layer base {
