@@ -113,6 +113,15 @@ function deslocarMesAno(mesAno: string, delta: number): string {
   return `${String(mes).padStart(2, "0")}/${ano}`;
 }
 
+function formatarMoedaBRL(valor: number): string {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(valor) ? valor : 0);
+}
+
 export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps> = ({
   colaboradores,
   comprovantes,
@@ -207,6 +216,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
           salarioBase: colab.salarioBase,
           saldoAnteriorBancoMinutos: saldoAnteriorBase,
           horarioNominal: horario,
+          escalaIdPadrao: colab.escalaId,
           historicoEscalas: colab.historicoEscalas,
           escalasCatalogo,
         });
@@ -268,7 +278,14 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
         acc.bancoFinalMin += f.saldoAcumuladoFinalMinutos;
         acc.he50Min += f.totalHE50Minutos;
         acc.he100Min += f.totalHE100Minutos;
+        acc.he100SabadoMin += f.totalHE100SabadoMinutos || 0;
         acc.noturnoMin += f.totalAdicionalNoturnoMinutos;
+        acc.valorHE50 += f.valorEstimadoHE50 || 0;
+        acc.valorHE100 += f.valorEstimadoHE100 || 0;
+        acc.valorHE100Sabado += f.valorEstimadoHE100Sabado || 0;
+        acc.valorNoturno += f.valorEstimadoAdicNoturno || 0;
+        acc.valorTotalExtras += f.valorTotalProventosExtras || 0;
+        if (f.sabadoComoDSRAtivo) acc.qtdSabadoDSR += 1;
         if (l.statusBanco === "atualizado") acc.qtdAtualizados += 1;
         else if (l.statusBanco === "divergente") acc.qtdDivergentes += 1;
         else acc.qtdPendentes += 1;
@@ -287,7 +304,14 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
         bancoFinalMin: 0,
         he50Min: 0,
         he100Min: 0,
+        he100SabadoMin: 0,
         noturnoMin: 0,
+        valorHE50: 0,
+        valorHE100: 0,
+        valorHE100Sabado: 0,
+        valorNoturno: 0,
+        valorTotalExtras: 0,
+        qtdSabadoDSR: 0,
         qtdAtualizados: 0,
         qtdDivergentes: 0,
         qtdPendentes: 0,
@@ -401,8 +425,8 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
         cor: (totais.bancoLiquidoMesMin >= 0 ? [16, 185, 129] : [225, 29, 72]) as [number, number, number],
       },
       {
-        titulo: "SALDO ATUALIZADO & EXTRAS (H)",
-        valor: `${minutosParaHora(totais.bancoFinalMin, true)}  |  HE: ${minutosParaHora(totais.he50Min + totais.he100Min)}`,
+        titulo: "IMPACTO FINANCEIRO EXTRAS (EST.)",
+        valor: `${formatarMoedaBRL(totais.valorTotalExtras)}  (100%: ${formatarMoedaBRL(totais.valorHE100)})`,
         cor: [180, 83, 9] as [number, number, number],
       },
     ];
@@ -524,6 +548,15 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
     doc.text(minutosParaHora(totais.he50Min), 223, y);
     doc.text(minutosParaHora(totais.he100Min), 238, y);
     doc.text(minutosParaHora(totais.noturnoMin), 254, y);
+    y += 6.5;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.2);
+    doc.setTextColor(15, 23, 42);
+    doc.text(
+      `Estimativa Financeira (Folha): HE 50% ${formatarMoedaBRL(totais.valorHE50)}  |  HE 100% ${formatarMoedaBRL(totais.valorHE100)} (Sáb. DSR 5x2: ${minutosParaHora(totais.he100SabadoMin)} / ${formatarMoedaBRL(totais.valorHE100Sabado)})  |  Noturno ${formatarMoedaBRL(totais.valorNoturno)}  |  Total Extras: ${formatarMoedaBRL(totais.valorTotalExtras)}`,
+      14,
+      y
+    );
 
     // Rodapé de conferência
     y += 14;
@@ -558,6 +591,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
       "Cargo",
       "Departamento",
       "Escala",
+      "Sabado_DSR_5x2",
       "Dias_Trabalhados",
       "Dias_Falta",
       "Dias_Atestado",
@@ -570,9 +604,17 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
       "Banco_Saldo_Atualizado",
       "HE_50",
       "HE_100",
+      "HE_100_Sabado_DSR",
       "Adicional_Noturno",
+      "Valor_Estimado_HE_50",
+      "Valor_Estimado_HE_100",
+      "Valor_Estimado_HE_100_Sabado_DSR",
+      "Valor_Estimado_Adic_Noturno",
+      "Total_Proventos_Extras",
       "Status_Banco",
     ].join(";");
+
+    const fmtNumCSV = (v: number) => (Number.isFinite(v) ? v.toFixed(2).replace(".", ",") : "0,00");
 
     const linhas = linhasFiltradas.map((l) => {
       const f = l.fechamento;
@@ -588,6 +630,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
         `"${l.colaborador.cargo.replace(/"/g, '""')}"`,
         `"${(l.colaborador.departamento || "Geral").replace(/"/g, '""')}"`,
         `"${l.nomeEscala.replace(/"/g, '""')}"`,
+        f.sabadoComoDSRAtivo ? "Sim" : "Nao",
         f.diasTrabalhados,
         f.diasFalta,
         f.diasAtestado,
@@ -600,7 +643,13 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
         minutosParaHora(f.saldoAcumuladoFinalMinutos, true),
         minutosParaHora(f.totalHE50Minutos),
         minutosParaHora(f.totalHE100Minutos),
+        minutosParaHora(f.totalHE100SabadoMinutos || 0),
         minutosParaHora(f.totalAdicionalNoturnoMinutos),
+        fmtNumCSV(f.valorEstimadoHE50 || 0),
+        fmtNumCSV(f.valorEstimadoHE100 || 0),
+        fmtNumCSV(f.valorEstimadoHE100Sabado || 0),
+        fmtNumCSV(f.valorEstimadoAdicNoturno || 0),
+        fmtNumCSV(f.valorTotalProventosExtras || 0),
         statusLabel,
       ].join(";");
     });
@@ -792,6 +841,72 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
         </div>
       </div>
 
+      {/* Impacto Financeiro Estimado na Folha (HE 100% / Sábado DSR 5x2 / HE 50% / Noturno) */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
+            <TrendingUp className="w-4 h-4 text-cyan-400" />
+            Impacto Financeiro Estimado na Folha — {mesSelecionado}
+          </div>
+          <span className="text-[11px] font-mono text-cyan-300">
+            {totais.qtdSabadoDSR} de {linhasFiltradas.length} colab. em regime Sábado DSR (5x2 — 100%)
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
+          <div className="bg-slate-950 border border-amber-500/25 rounded-xl p-3.5 space-y-1">
+            <span className="text-[10px] font-bold text-amber-300/90 uppercase tracking-wider block">
+              HE 100% Total (Dom / Fer / Sáb. DSR)
+            </span>
+            <div className="text-lg font-mono font-extrabold text-amber-300 tabular-nums">
+              {formatarMoedaBRL(totais.valorHE100)}
+            </div>
+            <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+              {minutosParaHora(totais.he100Min)} no mês
+              {totais.he100SabadoMin > 0
+                ? ` • Sáb. DSR: ${minutosParaHora(totais.he100SabadoMin)} (${formatarMoedaBRL(totais.valorHE100Sabado)})`
+                : " • Sáb. DSR: 00:00"}
+            </div>
+          </div>
+
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-1">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+              HE 50% (Excedente / Almoço)
+            </span>
+            <div className="text-lg font-mono font-extrabold text-sky-300 tabular-nums">
+              {formatarMoedaBRL(totais.valorHE50)}
+            </div>
+            <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+              {minutosParaHora(totais.he50Min)} apuradas (+50%)
+            </div>
+          </div>
+
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-1">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+              Adicional Noturno ({criterios.percentualAdicionalNoturno}%)
+            </span>
+            <div className="text-lg font-mono font-extrabold text-indigo-300 tabular-nums">
+              {formatarMoedaBRL(totais.valorNoturno)}
+            </div>
+            <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+              {minutosParaHora(totais.noturnoMin)} (22h às 05h)
+            </div>
+          </div>
+
+          <div className="bg-slate-950 border border-emerald-500/25 rounded-xl p-3.5 space-y-1">
+            <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider block">
+              Total Proventos Extras (Est.)
+            </span>
+            <div className="text-lg font-mono font-extrabold text-emerald-400 tabular-nums">
+              {formatarMoedaBRL(totais.valorTotalExtras)}
+            </div>
+            <div className="text-[11px] text-slate-400 font-sans">
+              Base salário/220h (sem reflexos DSR/encargos)
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Barra de Filtros */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
         <div className="relative flex-1 min-w-0">
@@ -895,6 +1010,12 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
                           <span>{c.cargo}</span>
                           <span className="text-slate-600">•</span>
                           <span className="text-sky-400/90 font-medium">{c.departamento || "Geral"}</span>
+                          {f.sabadoComoDSRAtivo && (
+                            <>
+                              <span className="text-slate-600">•</span>
+                              <span className="text-cyan-300 font-semibold">Sáb. DSR 100%</span>
+                            </>
+                          )}
                         </div>
                       </td>
 
@@ -958,8 +1079,18 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
                           50%: {minutosParaHora(f.totalHE50Minutos)} | 100%: {minutosParaHora(f.totalHE100Minutos)}
                         </div>
                         <div className="text-[10px] text-slate-400">
-                          Noturno: {minutosParaHora(f.totalAdicionalNoturnoMinutos)}
+                          Not.: {minutosParaHora(f.totalAdicionalNoturnoMinutos)}
+                          {(f.valorTotalProventosExtras || 0) > 0 && (
+                            <span className="text-emerald-400 font-semibold">
+                              {" "}• {formatarMoedaBRL(f.valorTotalProventosExtras)}
+                            </span>
+                          )}
                         </div>
+                        {(f.totalHE100SabadoMinutos || 0) > 0 && (
+                          <div className="text-[10px] text-cyan-300">
+                            Sáb. DSR: {minutosParaHora(f.totalHE100SabadoMinutos || 0)} ({formatarMoedaBRL(f.valorEstimadoHE100Sabado || 0)})
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-3 text-center whitespace-nowrap">
@@ -1045,7 +1176,7 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
                   <td className="py-3.5 px-3 text-right font-extrabold text-amber-300 whitespace-nowrap">
                     <div>50%: {minutosParaHora(totais.he50Min)} | 100%: {minutosParaHora(totais.he100Min)}</div>
                     <div className="text-[10px] text-slate-400 font-normal">
-                      Noturno: {minutosParaHora(totais.noturnoMin)}
+                      Not.: {minutosParaHora(totais.noturnoMin)} • <span className="text-emerald-400 font-bold">{formatarMoedaBRL(totais.valorTotalExtras)}</span>
                     </div>
                   </td>
                   <td colSpan={2} className="py-3.5 px-3 text-right font-sans text-[11px] text-slate-400">

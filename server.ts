@@ -352,6 +352,7 @@ function salvarDadosEmDisco() {
       comprovantesPonto,
       registrosPonto,
       sedeConfig,
+      criteriosArmazenados,
     };
     fs.writeFileSync(DB_FILE, JSON.stringify(backup, null, 2), "utf8");
   } catch (err) {
@@ -381,6 +382,9 @@ function carregarDadosDoDisco() {
       }
       if (dados.sedeConfig) {
         sedeConfig = { ...sedeConfig, ...dados.sedeConfig };
+      }
+      if (dados.criteriosArmazenados && typeof dados.criteriosArmazenados === "object") {
+        criteriosArmazenados = { ...criteriosArmazenados, ...dados.criteriosArmazenados };
       }
       console.log("📦 Dados persistidos carregados do disco com sucesso!");
     }
@@ -428,6 +432,12 @@ async function inicializarDadosFirestore() {
               ? dadosSede.exigirLocalizacaoObrigatoria
               : sedeConfig.exigirLocalizacaoObrigatoria,
         };
+        salvarDadosEmDisco();
+      }
+      const critSnap = await getDoc(doc(firestoreDb, "configuracoes", "criterios"));
+      if (critSnap.exists()) {
+        const dadosCrit = critSnap.data();
+        criteriosArmazenados = { ...criteriosArmazenados, ...dadosCrit };
         salvarDadosEmDisco();
       }
     } catch (e) {
@@ -760,7 +770,7 @@ app.put("/api/escalas/:id", (req, res) => {
   escalas[index] = {
     ...escalas[index],
     ...dados,
-    horario: dados.horario ? { ...escalas[index].horario, ...dados.horario } : escalas[index].horario,
+    horario: dados.horario ? { ...dados.horario } : escalas[index].horario,
   };
 
   salvarDadosEmDisco();
@@ -1009,6 +1019,17 @@ app.get("/api/criterios", (req, res) => {
 
 app.post("/api/criterios", (req, res) => {
   criteriosArmazenados = { ...criteriosArmazenados, ...req.body };
+  salvarDadosEmDisco();
+  if (firestoreDb) {
+    setDoc(
+      doc(firestoreDb, "configuracoes", "criterios"),
+      cleanForFirestore({
+        id: "criterios",
+        ...criteriosArmazenados,
+      }),
+      { merge: true }
+    ).catch(() => {});
+  }
   res.json({ success: true, criterios: criteriosArmazenados });
 });
 
@@ -1040,7 +1061,7 @@ app.delete("/api/fechamentos/:id", (req, res) => {
 // Recalcular apuração com novos dados ou critérios editados
 app.post("/api/recalcular-fechamento", (req, res) => {
   try {
-    const { dias, criterios, colaboradorNome, colaboradorCargo, colaboradorId, mesAno, salarioBase, saldoAnteriorBancoMinutos, horarioNominal } = req.body;
+    const { dias, criterios, colaboradorNome, colaboradorCargo, colaboradorId, mesAno, salarioBase, saldoAnteriorBancoMinutos, horarioNominal, escalaIdPadrao } = req.body;
     const criteriosUsados = criterios || criteriosArmazenados;
     const resultado = calcularFechamentoMensal(dias, criteriosUsados, {
       colaboradorNome: colaboradorNome || "Colaborador",
@@ -1050,6 +1071,8 @@ app.post("/api/recalcular-fechamento", (req, res) => {
       salarioBase: Number(salarioBase) || 2200,
       saldoAnteriorBancoMinutos: Number(saldoAnteriorBancoMinutos) || 0,
       horarioNominal,
+      escalaIdPadrao,
+      escalasCatalogo: escalas,
     });
     res.json({ success: true, fechamento: resultado });
   } catch (err: any) {

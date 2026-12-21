@@ -465,9 +465,7 @@ export const PortalAtalhoRapidoGPS: React.FC<PortalAtalhoRapidoGPSProps> = ({
       )}
 
       {/* 1. Terminal Central: Relógio + Ação Principal com GPS Integrado */}
-      <div className="bg-slate-950/70 border border-slate-800 rounded-3xl p-6 sm:p-8 flex flex-col items-center justify-center text-center space-y-5 shadow-inner relative overflow-hidden">
-        {/* Glow sutil */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 bg-sky-500/5 rounded-full blur-3xl pointer-events-none" />
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 sm:p-8 flex flex-col items-center justify-center text-center space-y-5 relative">
 
         {/* Relógio Digital */}
         <RelogioPortalAtual />

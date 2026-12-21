@@ -238,6 +238,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       salarioBase: colaboradorAtual.salarioBase,
       saldoAnteriorBancoMinutos: saldoAnteriorAuto,
       horarioNominal: horarioResolvido,
+      escalaIdPadrao: colaboradorAtual.escalaId,
       historicoEscalas: colaboradorAtual.historicoEscalas,
       escalasCatalogo: escalas,
     });
@@ -867,12 +868,12 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
         {/* Seletor de Colaborador */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
           <div className="flex items-center gap-2">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-amber-600 flex items-center justify-center text-slate-950 font-bold shadow-md">
-              <FileSpreadsheet className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-amber-400">
+              <FileSpreadsheet className="w-4 h-4" />
             </div>
             <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
-                Painel Visual Espelho
+              <span className="text-[10px] font-medium text-slate-400 block">
+                Espelho em tempo real
               </span>
               <h2 className="text-base sm:text-lg font-bold text-white leading-tight">
                 Folha de Ponto Mensal
@@ -941,12 +942,12 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
             </button>
           </div>
 
-          {/* Badge de Sincronização em Tempo Real */}
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          {/* Indicador discreto de sincronização em tempo real */}
+          <div className="inline-flex items-center gap-1.5 text-xs text-emerald-400 font-medium px-2">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
             <span>Ao vivo</span>
             {ultimoRegistroTempoReal && (
-              <span className="text-[10px] text-emerald-300/80">({ultimoRegistroTempoReal})</span>
+              <span className="text-[11px] text-slate-400 font-mono">· {ultimoRegistroTempoReal}</span>
             )}
           </div>
 
@@ -1117,6 +1118,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
             </div>
             <span className="text-[10px] text-gray-600">
               Critérios: Tol. {criterios.toleranciaMinutos}m • BH máx {Math.round(criterios.limiteDiarioBancoMinutos / 60)}h/dia • Almoço mín {criterios.minimoIntervaloAlmocoMinutos}m
+              {resumoMes.sabadoComoDSRAtivo && " • Sáb. DSR (100%)"}
             </span>
           </div>
 
@@ -1279,7 +1281,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                         <div className="flex items-center justify-center gap-1">
                           {ehHoje && (
                             <span
-                              className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"
+                              className="w-1.5 h-1.5 rounded-full bg-emerald-600"
                               title="Hoje"
                             ></span>
                           )}
@@ -1317,7 +1319,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                           {/* MANHÃ - ENTRADA */}
                           <td
                             className={`border-r border-black py-1 px-2 font-mono text-center ${
-                              celulaEntrada1Atualizada ? "bg-amber-300 font-bold animate-pulse text-black" : ""
+                              celulaEntrada1Atualizada ? "bg-amber-100 font-semibold text-black" : ""
                             }`}
                           >
                             {d.entrada1 || ""}
@@ -1326,7 +1328,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                           {/* MANHÃ - SAÍDA */}
                           <td
                             className={`border-r-2 border-black py-1 px-2 font-mono text-center ${
-                              celulaSaida1Atualizada ? "bg-amber-300 font-bold animate-pulse text-black" : ""
+                              celulaSaida1Atualizada ? "bg-amber-100 font-semibold text-black" : ""
                             }`}
                           >
                             {d.saida1 || ""}
@@ -1335,7 +1337,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                           {/* TARDE - ENTRADA */}
                           <td
                             className={`border-r border-black py-1 px-2 font-mono text-center ${
-                              celulaEntrada2Atualizada ? "bg-amber-300 font-bold animate-pulse text-black" : ""
+                              celulaEntrada2Atualizada ? "bg-amber-100 font-semibold text-black" : ""
                             }`}
                           >
                             {d.entrada2 || ""}
@@ -1344,7 +1346,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                           {/* TARDE - SAÍDA */}
                           <td
                             className={`border-r-2 border-black py-1 px-2 font-mono text-center ${
-                              celulaSaida2Atualizada ? "bg-amber-300 font-bold animate-pulse text-black" : ""
+                              celulaSaida2Atualizada ? "bg-amber-100 font-semibold text-black" : ""
                             }`}
                           >
                             {d.saida2 || ""}

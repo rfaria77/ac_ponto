@@ -161,6 +161,7 @@ import {
   VigenciaEscalaColab,
   ordenarVigenciasEscala,
   resolverHorarioParaData,
+  resolverSabadoComoDSR,
   obterResumoEscalasNoMes,
 } from "./lib/calculosPonto";
 
@@ -360,6 +361,9 @@ export function normalizarColaborador(raw: any): Colaborador {
           sabadoSaida: raw.horarioTrabalho.sabadoSaida || "12:00",
           diferenciarPorDia: Boolean(raw.horarioTrabalho.diferenciarPorDia),
           diasSemanaConfig: raw.horarioTrabalho.diasSemanaConfig,
+          ...(typeof raw.horarioTrabalho.sabadoComoDSR === "boolean"
+            ? { sabadoComoDSR: raw.horarioTrabalho.sabadoComoDSR }
+            : {}),
         }
       : padraoHorario,
     historicoEscalas: Array.isArray(raw?.historicoEscalas)
@@ -396,6 +400,9 @@ export function normalizarEscala(raw: any): EscalaTrabalho {
       sabadoSaida: raw.horario.sabadoSaida || "12:00",
       diferenciarPorDia: Boolean(raw.horario.diferenciarPorDia),
       diasSemanaConfig: raw.horario.diasSemanaConfig,
+      ...(typeof raw.horario.sabadoComoDSR === "boolean"
+        ? { sabadoComoDSR: raw.horario.sabadoComoDSR }
+        : {}),
     };
   } else if (raw?.dias && typeof raw.dias === "object") {
     const seg = raw.dias.segunda || raw.dias.Seg || {};
@@ -676,6 +683,7 @@ export default function App() {
   const [tipoExportacaoFiscal, setTipoExportacaoFiscal] = useState<"AFD" | "AFDT">("AFD");
 
   const [abaAtiva, setAbaAtiva] = useState<"dashboard" | "painelVisual" | "digitalizar" | "fechamento" | "relatorioMensal" | "historico" | "criterios" | "escalas" | "colaboradores" | "baterPonto" | "inconsistencias" | "solicitacoes">("dashboard");
+  const [subAbaCriterios, setSubAbaCriterios] = useState<"regras" | "feriados" | "sede">("regras");
   const [filtroStatusDashboard, setFiltroStatusDashboard] = useState<"todos" | "emTurno" | "almoco" | "concluido" | "aguardando">("todos");
   const [filtroBuscaDashboard, setFiltroBuscaDashboard] = useState<string>("");
   const [filtroDeptoDashboard, setFiltroDeptoDashboard] = useState<string>("todos");
@@ -885,6 +893,56 @@ export default function App() {
       })
       .catch(() => {});
 
+    const unsubCriterios = onSnapshot(
+      doc(db, "configuracoes", "criterios"),
+      (docSnap) => {
+        if (docSnap.exists()) {
+          const d = docSnap.data();
+          setCriterios((prev) => {
+            const atualizado: CriteriosApuracao = {
+              ...prev,
+              ...d,
+              feriadosFixos:
+                Array.isArray(d.feriadosFixos) && d.feriadosFixos.length > 0
+                  ? d.feriadosFixos
+                  : prev.feriadosFixos,
+              limiteSabadoBancoMinutos: 120,
+              percentualHESabadoExcedente: 50,
+            };
+            try {
+              localStorage.setItem("ac_gestor_criterios", JSON.stringify(atualizado));
+            } catch {}
+            return atualizado;
+          });
+        }
+      },
+      (err) => {
+        console.warn("Firestore snapshot criterios error:", err);
+      }
+    );
+
+    fetch("/api/criterios")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((dados) => {
+        if (dados && typeof dados === "object" && typeof dados.sabadoComoDSR === "boolean") {
+          setCriterios((prev) => {
+            if (localStorage.getItem("ac_gestor_criterios")) return prev;
+            const atualizado: CriteriosApuracao = {
+              ...prev,
+              ...dados,
+              feriadosFixos:
+                Array.isArray(dados.feriadosFixos) && dados.feriadosFixos.length > 0
+                  ? dados.feriadosFixos
+                  : prev.feriadosFixos,
+              limiteSabadoBancoMinutos: 120,
+              percentualHESabadoExcedente: 50,
+            };
+            return atualizado;
+          });
+        }
+      })
+      .catch(() => {});
+
     return () => {
       unsubColabs();
       unsubEscalas();
@@ -892,6 +950,7 @@ export default function App() {
       unsubComp();
       unsubFech();
       unsubSede();
+      unsubCriterios();
     };
   }, []);
   const [filtroEscalas, setFiltroEscalas] = useState<string>("");
@@ -908,6 +967,7 @@ export default function App() {
   const [formEscalaAlmocoRetorno, setFormEscalaAlmocoRetorno] = useState<string>("13:00");
   const [formEscalaSaida, setFormEscalaSaida] = useState<string>("17:00");
   const [formEscalaSabadoAtivo, setFormEscalaSabadoAtivo] = useState<boolean>(false);
+  const [formEscalaSabadoComoDSR, setFormEscalaSabadoComoDSR] = useState<"auto" | "sim" | "nao">("auto");
   const [formEscalaSabadoEntrada, setFormEscalaSabadoEntrada] = useState<string>("08:00");
   const [formEscalaSabadoSaida, setFormEscalaSabadoSaida] = useState<string>("12:00");
   const [formEscalaTolerancia, setFormEscalaTolerancia] = useState<number>(10);
@@ -1196,6 +1256,7 @@ export default function App() {
       salarioBase: colab.salarioBase,
       saldoAnteriorBancoMinutos: saldoAnteriorAuto,
       horarioNominal: horarioResolvido,
+      escalaIdPadrao: colab.escalaId,
       historicoEscalas: colab.historicoEscalas,
       escalasCatalogo: escalas,
     });
@@ -1207,7 +1268,11 @@ export default function App() {
       novoFechamento.diasFerias !== fechamentoAtual.diasFerias ||
       novoFechamento.saldoAnteriorBancoMinutos !== fechamentoAtual.saldoAnteriorBancoMinutos ||
       novoFechamento.saldoAcumuladoFinalMinutos !== fechamentoAtual.saldoAcumuladoFinalMinutos ||
-      novoFechamento.totalHorasTrabalhadasMinutos !== fechamentoAtual.totalHorasTrabalhadasMinutos
+      novoFechamento.totalHorasTrabalhadasMinutos !== fechamentoAtual.totalHorasTrabalhadasMinutos ||
+      novoFechamento.totalHE50Minutos !== fechamentoAtual.totalHE50Minutos ||
+      novoFechamento.totalHE100Minutos !== fechamentoAtual.totalHE100Minutos ||
+      novoFechamento.totalHE100SabadoMinutos !== fechamentoAtual.totalHE100SabadoMinutos ||
+      novoFechamento.sabadoComoDSRAtivo !== fechamentoAtual.sabadoComoDSRAtivo
     ) {
       setFechamentoAtual(novoFechamento);
     }
@@ -1360,6 +1425,7 @@ export default function App() {
     setFormEscalaAlmocoRetorno("13:00");
     setFormEscalaSaida("17:00");
     setFormEscalaSabadoAtivo(false);
+    setFormEscalaSabadoComoDSR("auto");
     setFormEscalaSabadoEntrada("08:00");
     setFormEscalaSabadoSaida("12:00");
     setFormEscalaTolerancia(10);
@@ -1390,6 +1456,13 @@ export default function App() {
     setFormEscalaAlmocoRetorno(escala.horario.almocoRetorno);
     setFormEscalaSaida(escala.horario.saida);
     setFormEscalaSabadoAtivo(Boolean(escala.horario.sabadoAtivo));
+    setFormEscalaSabadoComoDSR(
+      typeof escala.horario.sabadoComoDSR === "boolean"
+        ? escala.horario.sabadoComoDSR
+          ? "sim"
+          : "nao"
+        : "auto"
+    );
     setFormEscalaSabadoEntrada(escala.horario.sabadoEntrada || "08:00");
     setFormEscalaSabadoSaida(escala.horario.sabadoSaida || "12:00");
     setFormEscalaTolerancia(escala.toleranciaMinutos || 10);
@@ -1459,6 +1532,9 @@ export default function App() {
       sabadoAtivo: formEscalaSabadoAtivo,
       sabadoEntrada: formEscalaSabadoAtivo ? formEscalaSabadoEntrada : undefined,
       sabadoSaida: formEscalaSabadoAtivo ? formEscalaSabadoSaida : undefined,
+      ...(formEscalaSabadoComoDSR === "auto"
+        ? {}
+        : { sabadoComoDSR: formEscalaSabadoComoDSR === "sim" }),
       diferenciarPorDia: formEscalaDiferenciarPorDia,
       diasSemanaConfig: formEscalaDiferenciarPorDia ? formEscalaDiasSemanaConfig : undefined,
     };
@@ -1767,6 +1843,7 @@ export default function App() {
           salarioBase: colabMod.salarioBase,
           saldoAnteriorBancoMinutos: saldoRecalc,
           horarioNominal: colabMod.horarioTrabalho,
+          escalaIdPadrao: colabMod.escalaId,
           historicoEscalas: colabMod.historicoEscalas,
           escalasCatalogo: escalas,
         });
@@ -1840,6 +1917,7 @@ export default function App() {
           salarioBase: alvo.salarioBase,
           saldoAnteriorBancoMinutos: saldoRecalc,
           horarioNominal: alvo.horarioTrabalho,
+          escalaIdPadrao: alvo.escalaId,
           historicoEscalas: alvo.historicoEscalas,
           escalasCatalogo: escalas,
         });
@@ -2130,6 +2208,7 @@ export default function App() {
           salarioBase: salarioNumerico,
           saldoAnteriorBancoMinutos: minutosTotaisBanco,
           horarioNominal: horarioFinalHoje,
+          escalaIdPadrao: escalaFinalHoje,
           historicoEscalas: historicoEditado,
           escalasCatalogo: escalas,
         });
@@ -2245,6 +2324,7 @@ export default function App() {
         salarioBase: fechamentoAtual.salarioBase,
         saldoAnteriorBancoMinutos: novoSaldoMinutos,
         horarioNominal: colabAtivo.horarioTrabalho,
+        escalaIdPadrao: colabAtivo.escalaId,
         historicoEscalas: colabAtivo.historicoEscalas,
         escalasCatalogo: escalas,
       });
@@ -2550,6 +2630,7 @@ export default function App() {
         salarioBase: fechamentoAtual.salarioBase,
         saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
         horarioNominal: colabAtivo?.horarioTrabalho,
+        escalaIdPadrao: colabAtivo?.escalaId,
         historicoEscalas: colabAtivo?.historicoEscalas,
         escalasCatalogo: escalas,
       });
@@ -2578,6 +2659,7 @@ export default function App() {
         salarioBase: fechamentoAtual.salarioBase,
         saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
         horarioNominal: colabAtivo?.horarioTrabalho,
+        escalaIdPadrao: colabAtivo?.escalaId,
         historicoEscalas: colabAtivo?.historicoEscalas,
         escalasCatalogo: escalas,
       });
@@ -3006,6 +3088,7 @@ export default function App() {
       salarioBase: salario,
       saldoAnteriorBancoMinutos: saldoAnt,
       horarioNominal: horarioResolvidoPortal,
+      escalaIdPadrao: colab.escalaId,
       historicoEscalas: colab.historicoEscalas,
       escalasCatalogo: escalas,
     });
@@ -3227,6 +3310,7 @@ export default function App() {
         salarioBase: fechamentoAtual.salarioBase,
         saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
         horarioNominal: colabSolic?.horarioTrabalho,
+        escalaIdPadrao: colabSolic?.escalaId,
         historicoEscalas: colabSolic?.historicoEscalas,
         escalasCatalogo: escalas,
       });
@@ -3558,6 +3642,7 @@ export default function App() {
         salarioBase: colab.salarioBase,
         saldoAnteriorBancoMinutos: saldoAnteriorOcr,
         horarioNominal: horarioFb,
+        escalaIdPadrao: colab.escalaId,
         historicoEscalas: colab.historicoEscalas,
         escalasCatalogo: escalas,
       });
@@ -3625,6 +3710,7 @@ export default function App() {
       salarioBase: colab.salarioBase,
       saldoAnteriorBancoMinutos: saldoAnteriorParaCalculo,
       horarioNominal: horarioResolvido,
+      escalaIdPadrao: colab.escalaId,
       historicoEscalas: colab.historicoEscalas,
       escalasCatalogo: escalas,
     });
@@ -3794,6 +3880,7 @@ export default function App() {
       salarioBase: fechamentoAtual.salarioBase,
       saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
       horarioNominal: horarioResolvidoEdit,
+      escalaIdPadrao: colab?.escalaId,
       historicoEscalas: colab?.historicoEscalas,
       escalasCatalogo: escalas,
     });
@@ -4041,6 +4128,7 @@ export default function App() {
       salarioBase: fechamentoAtual.salarioBase,
       saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
       horarioNominal: horarioResolvidoEdit,
+      escalaIdPadrao: colab?.escalaId,
       historicoEscalas: colab?.historicoEscalas,
       escalasCatalogo: escalas,
     });
@@ -4199,6 +4287,7 @@ export default function App() {
         salarioBase: fechamentoAtual.salarioBase,
         saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
         horarioNominal: horarioResolvido,
+        escalaIdPadrao: colab?.escalaId,
         historicoEscalas: colab?.historicoEscalas,
         escalasCatalogo: escalas,
       });
@@ -4407,6 +4496,7 @@ export default function App() {
       salarioBase: colab?.salarioBase ?? fechamentoAtual.salarioBase,
       saldoAnteriorBancoMinutos: saldoAnteriorParaMes,
       horarioNominal: horarioResolvido,
+      escalaIdPadrao: colab?.escalaId,
       historicoEscalas: colab?.historicoEscalas,
       escalasCatalogo: escalas,
     });
@@ -4748,24 +4838,18 @@ export default function App() {
             </p>
           </div>
 
-          {/* Banner de Instalação no Celular (Android & iOS) */}
-          <div className="bg-gradient-to-r from-sky-950/90 via-slate-900 to-sky-900/60 border border-sky-500/30 rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col sm:flex-row items-center justify-between gap-5 relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-64 h-64 bg-sky-400/10 rounded-full blur-3xl pointer-events-none"></div>
-            <div className="flex items-center gap-4 text-center sm:text-left">
-              <div className="w-14 h-14 rounded-2xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-400 shrink-0 shadow-inner">
-                <Smartphone className="w-7 h-7" />
+          {/* Banner discreto de instalação no celular */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 text-center sm:text-left">
+              <div className="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-sky-400 shrink-0">
+                <Smartphone className="w-5 h-5" />
               </div>
               <div>
-                <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
-                  <h3 className="text-base sm:text-lg font-bold text-white tracking-tight">
-                    Instalar App no Celular
-                  </h3>
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30">
-                    Android & iPhone (iOS)
-                  </span>
-                </div>
-                <p className="text-xs text-slate-300 mt-1 max-w-xl leading-relaxed">
-                  Adicione o <strong>Ponto A&C</strong> diretamente à tela inicial do seu celular para bater ponto offline, receber lembretes e abrir em tela cheia como app nativo.
+                <h3 className="text-sm font-semibold text-white">
+                  Instalar App no Celular
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5 max-w-xl">
+                  Android e iPhone · Adicione à tela inicial para bater ponto e receber lembretes.
                 </p>
               </div>
             </div>
@@ -4773,10 +4857,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => setModalPWAInstalacaoAberta(true)}
-              className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-gradient-to-r from-sky-600 to-sky-500 hover:from-sky-500 hover:to-sky-400 text-white font-bold text-xs sm:text-sm shadow-xl shadow-sky-600/30 flex items-center justify-center gap-2.5 shrink-0 transition-all cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
+              className="w-full sm:w-auto px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 font-medium text-xs flex items-center justify-center gap-2 shrink-0 transition-colors cursor-pointer"
             >
-              <Smartphone className="w-4 h-4" />
-              {isInstalled ? "App Instalado • Instruções" : "Instalar no meu Celular"}
+              <Smartphone className="w-3.5 h-3.5 text-sky-400" />
+              {isInstalled ? "Instruções do App" : "Instalar"}
             </button>
           </div>
 
@@ -5029,17 +5113,16 @@ export default function App() {
 
                         {/* Opção Biométrica Nativa do Aparelho (Face ID / Digital WebAuthn) */}
                         {temBiometriaCadastrada(colabModal.id) ? (
-                          <div className="p-4 rounded-2xl bg-gradient-to-r from-sky-950/80 via-slate-900 to-sky-900/60 border border-sky-500/30 space-y-3 shadow-inner">
+                          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
                             <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-xl bg-sky-500/20 text-sky-400 flex items-center justify-center shrink-0">
+                              <div className="w-9 h-9 rounded-lg bg-slate-800 text-sky-400 flex items-center justify-center shrink-0">
                                 <ScanFace className="w-5 h-5" />
                               </div>
                               <div>
-                                <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                                  <span>Biometria do Aparelho Ativa</span>
-                                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                                <div className="text-xs font-semibold text-white">
+                                  Biometria ativa
                                 </div>
-                                <div className="text-[11px] text-slate-300">
+                                <div className="text-[11px] text-slate-400">
                                   {obterNomeDispositivo()}
                                 </div>
                               </div>
@@ -5048,7 +5131,7 @@ export default function App() {
                               type="button"
                               disabled={isLoggingIn}
                               onClick={() => handleLoginComBiometria(colabModal)}
-                              className="w-full py-2.5 bg-gradient-to-r from-sky-600 to-sky-500 hover:from-sky-500 hover:to-sky-400 text-white rounded-xl text-xs font-bold shadow-lg shadow-sky-600/30 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+                              className="w-full py-2.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
                             >
                               <Fingerprint className="w-4 h-4" />
                               Entrar com Face ID / Biometria
@@ -5356,18 +5439,19 @@ export default function App() {
           <div className="flex items-center gap-2.5 min-w-0">
             <Logo size="sm" />
             <div className="hidden sm:block truncate">
-              <div className="text-xs font-bold text-white uppercase tracking-wider">Painel Admin</div>
-              <span className="text-[10px] text-sky-400 font-semibold block">
-                {abaAtiva === "dashboard" && "Dashboard Geral"}
-                {abaAtiva === "digitalizar" && "Digitalizar Folha"}
-                {abaAtiva === "fechamento" && "Espelho & Fechamento"}
-                {abaAtiva === "relatorioMensal" && "Relatório Mensal & Banco"}
+              <span className="text-xs font-semibold text-white block truncate">
+                {abaAtiva === "dashboard" && "Visão Geral"}
+                {abaAtiva === "painelVisual" && "Folha Visual"}
+                {abaAtiva === "digitalizar" && "Digitalizar"}
+                {abaAtiva === "fechamento" && "Fechamento"}
+                {abaAtiva === "relatorioMensal" && "Relatório Mensal"}
                 {abaAtiva === "historico" && "Histórico"}
                 {abaAtiva === "criterios" && "Critérios"}
                 {abaAtiva === "escalas" && "Escalas"}
                 {abaAtiva === "colaboradores" && "Colaboradores"}
-                {abaAtiva === "baterPonto" && "Portal de Ponto"}
-                {abaAtiva === "inconsistencias" && "Inconsistências"}
+                {abaAtiva === "baterPonto" && "Terminal de Ponto"}
+                {abaAtiva === "inconsistencias" && "Alertas"}
+                {abaAtiva === "solicitacoes" && "Solicitações"}
               </span>
             </div>
           </div>
@@ -5417,200 +5501,97 @@ export default function App() {
                   </button>
                 </div>
 
-                <nav className="space-y-1.5 text-xs font-semibold">
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("dashboard");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center gap-3 text-left ${
-                      abaAtiva === "dashboard"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <LayoutDashboard className="w-4 h-4 text-emerald-400" /> Dashboard & Turnos Ativos
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("painelVisual");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center gap-3 text-left ${
-                      abaAtiva === "painelVisual"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <FileSpreadsheet className={`w-4 h-4 ${abaAtiva === "painelVisual" ? "text-white" : "text-sky-400"}`} /> Folha Visual (Tempo Real)
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("digitalizar");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center gap-3 text-left ${
-                      abaAtiva === "digitalizar"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <Upload className="w-4 h-4 text-sky-400" /> Digitalizar Folha (IA)
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("fechamento");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center gap-3 text-left ${
-                      abaAtiva === "fechamento"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <FileText className={`w-4 h-4 ${abaAtiva === "fechamento" ? "text-white" : "text-sky-400"}`} /> Espelho & Fechamento
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("relatorioMensal");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center gap-3 text-left ${
-                      abaAtiva === "relatorioMensal"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <Wallet className={`w-4 h-4 ${abaAtiva === "relatorioMensal" ? "text-white" : "text-emerald-400"}`} /> Relatório Mensal & Banco
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("historico");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center gap-3 text-left ${
-                      abaAtiva === "historico"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <Calendar className="w-4 h-4 text-emerald-400" /> Histórico ({fechamentosSalvos.length})
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("criterios");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center gap-3 text-left ${
-                      abaAtiva === "criterios"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <Sliders className="w-4 h-4 text-amber-400" /> Critérios da Empresa
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("escalas");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center gap-3 text-left ${
-                      abaAtiva === "escalas"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <CalendarClock className="w-4 h-4 text-emerald-400" /> Escalas & Horários ({escalas.length})
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("colaboradores");
-                      setSubAbaColaborador("lista");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center gap-3 text-left ${
-                      abaAtiva === "colaboradores"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <Users className={`w-4 h-4 ${abaAtiva === "colaboradores" ? "text-white" : "text-sky-400"}`} /> Colaboradores & Senhas ({colaboradores.length})
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("baterPonto");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center gap-3 text-left ${
-                      abaAtiva === "baterPonto"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <Clock className="w-4 h-4 text-teal-400" /> Portal de Ponto
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("inconsistencias");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center justify-between text-left ${
-                      abaAtiva === "inconsistencias"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <span className="flex items-center gap-3">
-                      <AlertTriangle className="w-4 h-4 text-rose-400" /> Alertas & Inconsistências
-                    </span>
-                    {calcularInconsistenciasGerais().length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500 text-white">
-                        {calcularInconsistenciasGerais().length}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    onClick={() => {
-                      setAbaAtiva("solicitacoes");
-                      setSidebarAbertaMobile(false);
-                    }}
-                    className={`w-full px-3.5 py-3 rounded-xl transition-all flex items-center justify-between text-left ${
-                      abaAtiva === "solicitacoes"
-                        ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                    }`}
-                  >
-                    <span className="flex items-center gap-3">
-                      <FileCheck className="w-4 h-4 text-emerald-400" /> Solicitações & Atestados
-                    </span>
-                    {solicitacoes.filter(s => s.status === "Pendente").length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-slate-950">
-                        {solicitacoes.filter(s => s.status === "Pendente").length}
-                      </span>
-                    )}
-                  </button>
-
-                  <div className="pt-3">
-                    <button
-                      onClick={() => {
-                        handleAbrirNovoColaborador();
-                        setAbaAtiva("colaboradores");
-                        setSidebarAbertaMobile(false);
-                      }}
-                      className="w-full px-4 py-2.5 rounded-xl transition-all flex items-center justify-center gap-2 bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 font-bold"
-                    >
-                      <Plus className="w-4 h-4" /> + Novo Colaborador
-                    </button>
-                  </div>
+                <nav className="space-y-5 text-xs font-medium">
+                  {[
+                    {
+                      titulo: "Dia a dia",
+                      itens: [
+                        { id: "dashboard", label: "Visão Geral", icon: LayoutDashboard },
+                        { id: "painelVisual", label: "Folha Visual", icon: FileSpreadsheet },
+                        { id: "baterPonto", label: "Terminal de Ponto", icon: Clock },
+                      ],
+                    },
+                    {
+                      titulo: "Fechamento",
+                      itens: [
+                        { id: "digitalizar", label: "Digitalizar Folha", icon: Upload },
+                        { id: "fechamento", label: "Espelho & Fechamento", icon: FileText },
+                        { id: "relatorioMensal", label: "Relatório Mensal", icon: Wallet },
+                        { id: "historico", label: "Histórico", icon: Calendar, count: fechamentosSalvos.length },
+                      ],
+                    },
+                    {
+                      titulo: "Pendências",
+                      itens: [
+                        { id: "solicitacoes", label: "Solicitações", icon: FileCheck, alertCount: solicitacoes.filter((s) => s.status === "Pendente").length },
+                        { id: "inconsistencias", label: "Alertas", icon: AlertTriangle, alertCount: calcularInconsistenciasGerais().length, isDanger: true },
+                      ],
+                    },
+                    {
+                      titulo: "Configurações",
+                      itens: [
+                        { id: "colaboradores", label: "Colaboradores", icon: Users, count: colaboradores.length },
+                        { id: "escalas", label: "Escalas", icon: CalendarClock, count: escalas.length },
+                        { id: "criterios", label: "Critérios", icon: Sliders },
+                      ],
+                    },
+                  ].map((grupo) => (
+                    <div key={grupo.titulo} className="space-y-1">
+                      <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                        {grupo.titulo}
+                      </p>
+                      {grupo.itens.map((item) => {
+                        const Icon = item.icon;
+                        const ativo = abaAtiva === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            onClick={() => {
+                              setAbaAtiva(item.id as typeof abaAtiva);
+                              if (item.id === "colaboradores") setSubAbaColaborador("lista");
+                              setSidebarAbertaMobile(false);
+                            }}
+                            className={`w-full px-3 py-2.5 rounded-lg transition-colors flex items-center justify-between text-left ${
+                              ativo
+                                ? "bg-slate-800 text-white font-semibold"
+                                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 truncate">
+                              <Icon className={`w-4 h-4 shrink-0 ${ativo ? "text-sky-400" : "text-slate-500"}`} />
+                              <span className="truncate">{item.label}</span>
+                            </span>
+                            {"alertCount" in item && (item.alertCount ?? 0) > 0 ? (
+                              <span className={`text-[11px] font-semibold tabular-nums ${item.isDanger ? "text-rose-400" : "text-amber-400"}`}>
+                                {item.alertCount}
+                              </span>
+                            ) : "count" in item && (item.count ?? 0) > 0 ? (
+                              <span className="text-[11px] text-slate-500 tabular-nums">{item.count}</span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
                 </nav>
               </div>
 
-              <div className="pt-4 border-t border-slate-800">
+              <div className="pt-4 border-t border-slate-800 space-y-2">
+                <button
+                  onClick={() => {
+                    handleAbrirNovoColaborador();
+                    setAbaAtiva("colaboradores");
+                    setSidebarAbertaMobile(false);
+                  }}
+                  className="w-full py-2 px-3 rounded-lg transition-colors flex items-center justify-center gap-2 bg-slate-800/80 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-medium"
+                >
+                  <Plus className="w-3.5 h-3.5 text-slate-400" /> Novo Colaborador
+                </button>
                 <button
                   onClick={handleLogout}
-                  className="w-full py-2.5 px-4 rounded-xl bg-slate-800 text-slate-300 hover:text-rose-200 border border-slate-700 flex items-center justify-center gap-2 text-xs font-bold"
+                  className="w-full py-2 px-3 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-slate-800/50 flex items-center justify-center gap-2 text-xs font-medium transition-colors"
                 >
-                  <LogOut className="w-4 h-4" /> Sair do Painel Admin
+                  <LogOut className="w-3.5 h-3.5" /> Sair
                 </button>
               </div>
             </motion.div>
@@ -5620,177 +5601,104 @@ export default function App() {
 
       {/* ADMIN: Sidebar Desktop Fixa à Esquerda (Visível em md e superior) */}
       {userRole === "admin" && (
-        <aside className="hidden md:flex md:w-64 lg:w-72 bg-slate-900 border-r border-slate-800 p-5 flex-col justify-between shrink-0 sticky top-0 h-screen overflow-y-auto z-20">
+        <aside className="hidden md:flex md:w-60 lg:w-64 bg-slate-900 border-r border-slate-800 p-4 flex-col justify-between shrink-0 sticky top-0 h-screen overflow-y-auto z-20">
           <div className="space-y-6">
-            <div className="space-y-3 pb-5 border-b border-slate-800">
+            <div className="pb-4 border-b border-slate-800/80">
               <Logo size="md" className="w-full" />
-              <div className="flex items-center justify-between gap-2 px-0.5">
-                <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">Painel Admin</span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  Acesso Restrito DP
-                </span>
-              </div>
+              <p className="text-[11px] font-medium text-slate-500 mt-2 px-0.5">
+                Administração DP
+              </p>
             </div>
 
-            <nav className="space-y-1 text-xs font-semibold">
-              <button
-                onClick={() => setAbaAtiva("dashboard")}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
-                  abaAtiva === "dashboard"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <LayoutDashboard className="w-4 h-4 text-emerald-400" /> Dashboard & Turnos Ativos
-              </button>
-              <button
-                onClick={() => setAbaAtiva("painelVisual")}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
-                  abaAtiva === "painelVisual"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <FileSpreadsheet className={`w-4 h-4 ${abaAtiva === "painelVisual" ? "text-white" : "text-sky-400"}`} /> Folha Visual (Tempo Real)
-              </button>
-              <button
-                onClick={() => setAbaAtiva("digitalizar")}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
-                  abaAtiva === "digitalizar"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <Upload className="w-4 h-4 text-sky-400" /> Digitalizar Folha (IA)
-              </button>
-              <button
-                onClick={() => setAbaAtiva("fechamento")}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
-                  abaAtiva === "fechamento"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <FileText className={`w-4 h-4 ${abaAtiva === "fechamento" ? "text-white" : "text-sky-400"}`} /> Espelho & Fechamento
-              </button>
-              <button
-                onClick={() => setAbaAtiva("relatorioMensal")}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
-                  abaAtiva === "relatorioMensal"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <Wallet className={`w-4 h-4 ${abaAtiva === "relatorioMensal" ? "text-white" : "text-emerald-400"}`} /> Relatório Mensal & Banco
-              </button>
-              <button
-                onClick={() => setAbaAtiva("historico")}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
-                  abaAtiva === "historico"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <Calendar className="w-4 h-4 text-emerald-400" /> Histórico ({fechamentosSalvos.length})
-              </button>
-              <button
-                onClick={() => setAbaAtiva("criterios")}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
-                  abaAtiva === "criterios"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <Sliders className="w-4 h-4 text-amber-400" /> Critérios da Empresa
-              </button>
-              <button
-                onClick={() => setAbaAtiva("escalas")}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
-                  abaAtiva === "escalas"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <CalendarClock className="w-4 h-4 text-emerald-400" /> Escalas & Horários ({escalas.length})
-              </button>
-              <button
-                onClick={() => {
-                  setAbaAtiva("colaboradores");
-                  setSubAbaColaborador("lista");
-                }}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
-                  abaAtiva === "colaboradores"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <Users className={`w-4 h-4 ${abaAtiva === "colaboradores" ? "text-white" : "text-sky-400"}`} /> Colaboradores & Senhas ({colaboradores.length})
-              </button>
-              <button
-                onClick={() => setAbaAtiva("baterPonto")}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center gap-2.5 text-left ${
-                  abaAtiva === "baterPonto"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <Clock className="w-4 h-4 text-teal-400" /> Portal de Ponto
-              </button>
-              <button
-                onClick={() => setAbaAtiva("inconsistencias")}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between text-left ${
-                  abaAtiva === "inconsistencias"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <AlertTriangle className="w-4 h-4 text-rose-400" /> Alertas & Inconsistências
-                </span>
-                {calcularInconsistenciasGerais().length > 0 && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500 text-white">
-                    {calcularInconsistenciasGerais().length}
-                  </span>
-                )}
-              </button>
-              <button
-                onClick={() => setAbaAtiva("solicitacoes")}
-                className={`w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between text-left ${
-                  abaAtiva === "solicitacoes"
-                    ? "bg-sky-600 text-white shadow-lg shadow-sky-600/30 font-bold"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <FileCheck className="w-4 h-4 text-emerald-400" /> Solicitações & Atestados
-                </span>
-                {solicitacoes.filter(s => s.status === "Pendente").length > 0 && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-slate-950">
-                    {solicitacoes.filter(s => s.status === "Pendente").length}
-                  </span>
-                )}
-              </button>
-
-              <div className="pt-3">
-                <button
-                  onClick={() => {
-                    handleAbrirNovoColaborador();
-                    setAbaAtiva("colaboradores");
-                  }}
-                  className="w-full px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-center gap-2 bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-600 hover:text-white font-bold"
-                >
-                  <Plus className="w-4 h-4" /> + Novo Colaborador
-                </button>
-              </div>
+            <nav className="space-y-5 text-xs font-medium">
+              {[
+                {
+                  titulo: "Dia a dia",
+                  itens: [
+                    { id: "dashboard", label: "Visão Geral", icon: LayoutDashboard },
+                    { id: "painelVisual", label: "Folha Visual", icon: FileSpreadsheet },
+                    { id: "baterPonto", label: "Terminal de Ponto", icon: Clock },
+                  ],
+                },
+                {
+                  titulo: "Fechamento",
+                  itens: [
+                    { id: "digitalizar", label: "Digitalizar Folha", icon: Upload },
+                    { id: "fechamento", label: "Espelho & Fechamento", icon: FileText },
+                    { id: "relatorioMensal", label: "Relatório Mensal", icon: Wallet },
+                    { id: "historico", label: "Histórico", icon: Calendar, count: fechamentosSalvos.length },
+                  ],
+                },
+                {
+                  titulo: "Pendências",
+                  itens: [
+                    { id: "solicitacoes", label: "Solicitações", icon: FileCheck, alertCount: solicitacoes.filter((s) => s.status === "Pendente").length },
+                    { id: "inconsistencias", label: "Alertas", icon: AlertTriangle, alertCount: calcularInconsistenciasGerais().length, isDanger: true },
+                  ],
+                },
+                {
+                  titulo: "Configurações",
+                  itens: [
+                    { id: "colaboradores", label: "Colaboradores", icon: Users, count: colaboradores.length },
+                    { id: "escalas", label: "Escalas", icon: CalendarClock, count: escalas.length },
+                    { id: "criterios", label: "Critérios", icon: Sliders },
+                  ],
+                },
+              ].map((grupo) => (
+                <div key={grupo.titulo} className="space-y-0.5">
+                  <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    {grupo.titulo}
+                  </p>
+                  {grupo.itens.map((item) => {
+                    const Icon = item.icon;
+                    const ativo = abaAtiva === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => {
+                          setAbaAtiva(item.id as typeof abaAtiva);
+                          if (item.id === "colaboradores") setSubAbaColaborador("lista");
+                        }}
+                        className={`w-full px-3 py-2 rounded-lg transition-colors flex items-center justify-between text-left ${
+                          ativo
+                            ? "bg-slate-800 text-white font-semibold"
+                            : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 truncate">
+                          <Icon className={`w-4 h-4 shrink-0 ${ativo ? "text-sky-400" : "text-slate-500"}`} />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {"alertCount" in item && (item.alertCount ?? 0) > 0 ? (
+                          <span className={`text-[11px] font-semibold tabular-nums ${item.isDanger ? "text-rose-400" : "text-amber-400"}`}>
+                            {item.alertCount}
+                          </span>
+                        ) : "count" in item && (item.count ?? 0) > 0 ? (
+                          <span className="text-[11px] text-slate-500 tabular-nums">{item.count}</span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </nav>
           </div>
 
-          <div className="pt-4 border-t border-slate-800">
+          <div className="pt-4 border-t border-slate-800/80 space-y-2">
+            <button
+              onClick={() => {
+                handleAbrirNovoColaborador();
+                setAbaAtiva("colaboradores");
+              }}
+              className="w-full py-2 px-3 rounded-lg transition-colors flex items-center justify-center gap-2 bg-slate-800/80 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-medium"
+            >
+              <Plus className="w-3.5 h-3.5 text-slate-400" /> Novo Colaborador
+            </button>
             <button
               onClick={handleLogout}
-              className="w-full py-2.5 px-3.5 rounded-xl bg-slate-800 hover:bg-rose-950/80 text-slate-300 hover:text-rose-200 border border-slate-700 hover:border-rose-500/40 transition-all flex items-center justify-center gap-2 text-xs font-bold shadow"
+              className="w-full py-2 px-3 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-slate-800/50 transition-colors flex items-center justify-center gap-2 text-xs font-medium"
             >
-              <LogOut className="w-4 h-4" /> Sair do Painel Admin
+              <LogOut className="w-3.5 h-3.5" /> Sair
             </button>
           </div>
         </aside>
@@ -5798,25 +5706,22 @@ export default function App() {
 
       {/* FUNCIONÁRIO: Header Superior */}
       {userRole === "funcionario" && (
-        <header className="border-b border-slate-800/80 bg-slate-900/80 backdrop-blur-md sticky top-0 z-40 px-4 lg:px-8 py-3.5">
-          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
+        <header className="border-b border-slate-800/80 bg-slate-900/90 backdrop-blur-md sticky top-0 z-40 px-4 lg:px-8 py-3">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
               <Logo size="sm" />
-              <div className="h-6 w-px bg-slate-800 hidden sm:block" />
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-white uppercase tracking-wider">Portal do Funcionário (A&C Ponto)</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/10 text-sky-400 border border-sky-500/20">
-                    Colaborador
-                  </span>
-                </div>
+              <div className="h-5 w-px bg-slate-800 hidden sm:block" />
+              <div className="min-w-0">
+                <span className="text-sm font-semibold text-white block truncate">
+                  {colaboradores.find((c) => c.id === portalColaboradorId)?.nome || "Colaborador"}
+                </span>
                 <p className="text-[11px] text-slate-400">
-                  Logado como: {colaboradores.find((c) => c.id === portalColaboradorId)?.nome || "Funcionário"}
+                  Portal do Colaborador
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={async () => {
@@ -5826,17 +5731,16 @@ export default function App() {
                     showToast("sucesso", "Notificação Testada!", "Alerta enviado com som e vibração via Service Worker.");
                   }
                 }}
-                className="px-3 py-1.5 rounded-xl bg-sky-950/80 hover:bg-sky-900 text-sky-300 border border-sky-500/30 text-xs font-bold flex items-center gap-1.5 transition-all shadow"
-                title="Testar notificação de turno no aparelho"
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
+                title="Testar lembrete de turno no aparelho"
               >
-                <BellRing className="w-3.5 h-3.5 text-sky-400" />
-                <span className="hidden sm:inline">Testar Lembrete</span>
+                <BellRing className="w-4 h-4" />
               </button>
 
               <button
                 onClick={handleLogout}
-                title="Sair / Trocar de Perfil"
-                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-rose-950/80 text-slate-300 hover:text-rose-200 border border-slate-700 hover:border-rose-500/40 transition-all flex items-center gap-1.5 text-xs font-bold whitespace-nowrap shadow"
+                title="Sair"
+                className="px-3 py-1.5 rounded-lg text-slate-300 hover:text-rose-200 hover:bg-slate-800 border border-slate-800 transition-colors flex items-center gap-1.5 text-xs font-medium whitespace-nowrap"
               >
                 <LogOut className="w-3.5 h-3.5" /> Sair
               </button>
@@ -5848,139 +5752,22 @@ export default function App() {
       {/* Conteúdo Principal (Fluido, lado a lado com a sidebar e sem sobreposição) */}
       <main className="flex-1 min-w-0 w-full p-4 sm:p-6 lg:p-8 space-y-6 overflow-y-auto">
         <ErrorBoundary fallbackTitle="Módulo do Painel Administrativo">
-        {/* Banner Superior no modo Admin com atalhos rápidos dos módulos */}
-        {userRole === "admin" && (
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800/80 bg-slate-950/50">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="px-2.5 py-1 rounded-lg bg-sky-500/10 text-sky-400 font-bold text-xs border border-sky-500/20 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                Módulo Aberto:
-              </span>
-              <h2 className="text-base sm:text-lg font-black text-white">
-                {abaAtiva === "dashboard" && "Dashboard em Tempo Real & Turnos Ativos"}
-                {abaAtiva === "painelVisual" && "Folha de Ponto Visual (Tempo Real)"}
-                {abaAtiva === "digitalizar" && "Digitalização de Folhas de Ponto (IA)"}
-                {abaAtiva === "fechamento" && "Espelho de Ponto & Fechamento Mensal"}
-                {abaAtiva === "relatorioMensal" && "Relatório Consolidado & Banco de Horas"}
-                {abaAtiva === "historico" && "Histórico de Fechamentos"}
-                {abaAtiva === "criterios" && "Critérios de Apuração da Empresa"}
-                {abaAtiva === "escalas" && "Gestão de Escalas & Horários de Trabalho"}
-                {abaAtiva === "colaboradores" && "Gestão de Colaboradores & Senhas"}
-                {abaAtiva === "baterPonto" && "Terminal de Ponto"}
-                {abaAtiva === "inconsistencias" && "Alertas & Inconsistências de Ponto"}
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleToggleExigirLocalizacaoObrigatoria}
-              title={
-                sedeConfig.exigirLocalizacaoObrigatoria
-                  ? "Solicitação obrigatória de localização está HABILITADA. Clique para desabilitar."
-                  : "Solicitação obrigatória de localização está DESABILITADA. Clique para habilitar."
-              }
-              className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shrink-0 ${
-                sedeConfig.exigirLocalizacaoObrigatoria
-                  ? "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300 shadow-sm shadow-emerald-500/10"
-                  : "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300"
-              }`}
-            >
-              {sedeConfig.exigirLocalizacaoObrigatoria ? (
-                <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              ) : (
-                <Unlock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              )}
-              <span>
-                GPS Obrigatório: {sedeConfig.exigirLocalizacaoObrigatoria ? "Habilitado" : "Desabilitado"}
-              </span>
-            </button>
-
-            {/* Abas Rápidas de navegação direta */}
-            <div className="flex items-center gap-1.5 overflow-x-auto text-xs py-1">
-              <button
-                onClick={() => setAbaAtiva("dashboard")}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                  abaAtiva === "dashboard" ? "bg-sky-600 text-white font-bold shadow-md shadow-sky-600/30" : "bg-slate-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                <LayoutDashboard className="w-3.5 h-3.5 text-emerald-400" /> Dashboard
-              </button>
-              <button
-                onClick={() => setAbaAtiva("painelVisual")}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                  abaAtiva === "painelVisual" ? "bg-amber-500 text-slate-950 font-black shadow-md shadow-amber-500/30" : "bg-slate-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-amber-400" /> Folha Visual
-              </button>
-              <button
-                onClick={() => setAbaAtiva("digitalizar")}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                  abaAtiva === "digitalizar" ? "bg-sky-600 text-white font-bold" : "bg-slate-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                <Upload className="w-3.5 h-3.5" /> 1. Digitalizar
-              </button>
-              <button
-                onClick={() => setAbaAtiva("fechamento")}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                  abaAtiva === "fechamento" ? "bg-sky-600 text-white font-bold" : "bg-slate-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                <FileText className="w-3.5 h-3.5" /> 2. Fechamento
-              </button>
-              <button
-                onClick={() => setAbaAtiva("relatorioMensal")}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                  abaAtiva === "relatorioMensal" ? "bg-sky-600 text-white font-bold" : "bg-slate-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                <Wallet className="w-3.5 h-3.5 text-emerald-400" /> Relatório Mensal
-              </button>
-              <button
-                onClick={() => setAbaAtiva("historico")}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                  abaAtiva === "historico" ? "bg-sky-600 text-white font-bold" : "bg-slate-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                <Calendar className="w-3.5 h-3.5" /> 3. Histórico
-              </button>
-              <button
-                onClick={() => setAbaAtiva("criterios")}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                  abaAtiva === "criterios" ? "bg-sky-600 text-white font-bold" : "bg-slate-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                <Sliders className="w-3.5 h-3.5" /> 4. Critérios
-              </button>
-              <button
-                onClick={() => setAbaAtiva("escalas")}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                  abaAtiva === "escalas" ? "bg-sky-600 text-white font-bold" : "bg-slate-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                <CalendarClock className="w-3.5 h-3.5" /> 5. Escalas
-              </button>
-              <button
-                onClick={() => {
-                  setAbaAtiva("colaboradores");
-                  setSubAbaColaborador("lista");
-                }}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                  abaAtiva === "colaboradores" ? "bg-sky-600 text-white font-bold" : "bg-slate-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                <Users className="w-3.5 h-3.5" /> 6. Colaboradores
-              </button>
-              <button
-                onClick={() => setAbaAtiva("inconsistencias")}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                  abaAtiva === "inconsistencias" ? "bg-sky-600 text-white font-bold" : "bg-slate-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-400" /> Inconsistências
-              </button>
-            </div>
+        {/* Cabeçalho limpo no modo Admin (sem barra de abas duplicada) */}
+        {userRole === "admin" && abaAtiva !== "dashboard" && (
+          <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-800/70">
+            <h2 className="text-lg font-semibold text-white tracking-tight">
+              {abaAtiva === "painelVisual" && "Folha Visual"}
+              {abaAtiva === "digitalizar" && "Digitalizar Folha"}
+              {abaAtiva === "fechamento" && "Espelho & Fechamento"}
+              {abaAtiva === "relatorioMensal" && "Relatório Mensal"}
+              {abaAtiva === "historico" && "Histórico"}
+              {abaAtiva === "criterios" && "Critérios"}
+              {abaAtiva === "escalas" && "Escalas"}
+              {abaAtiva === "colaboradores" && "Colaboradores"}
+              {abaAtiva === "baterPonto" && "Terminal de Ponto"}
+              {abaAtiva === "inconsistencias" && "Alertas"}
+              {abaAtiva === "solicitacoes" && "Solicitações"}
+            </h2>
           </div>
         )}
         {/* ================= ABA: DASHBOARD DE TURNOS & PRESENÇA EM TEMPO REAL ================= */}
@@ -6058,108 +5845,61 @@ export default function App() {
 
           return (
             <div className="space-y-6">
-              {/* Header Visual do Dashboard */}
-              <div className="bg-gradient-to-r from-slate-900 via-sky-950/40 to-slate-900 border border-sky-500/20 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
-                <div className="absolute top-0 right-0 w-80 h-80 bg-sky-500/10 rounded-full blur-3xl pointer-events-none"></div>
-                <div className="absolute bottom-0 left-1/3 w-60 h-60 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
+              {/* Cabeçalho limpo do Dashboard */}
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-slate-800/70">
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                    Visão Geral
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Acompanhe turnos, intervalos e presença da equipe hoje.
+                  </p>
+                </div>
 
-                <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
-                  <div className="space-y-2">
-                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 text-xs font-bold border border-emerald-500/20">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-                      <Activity className="w-3.5 h-3.5" /> Monitoramento em Tempo Real
-                    </div>
-                    <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight flex items-center gap-3">
-                      <LayoutDashboard className="w-7 h-7 text-sky-400" />
-                      Dashboard Operacional & Turnos Ativos
-                    </h2>
-                    <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-                      Painel executivo de jornada: acompanhe os colaboradores em atendimento agora, intervalos de refeição, escala de horários e curvas de presença da empresa.
-                    </p>
-                  </div>
-
-                  {/* Relógio em Tempo Real & Data */}
-                  <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 text-center min-w-[210px] shadow-inner shrink-0">
-                    <div className="flex items-center justify-center gap-1.5 text-xs text-slate-400 uppercase font-bold tracking-wider">
-                      <Clock className="w-3.5 h-3.5 text-sky-400" /> Hora Local
-                    </div>
-                    <div className="text-2xl sm:text-3xl font-mono font-extrabold text-white mt-1">
-                      {new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-                    </div>
-                    <div className="text-[11px] text-sky-400 font-semibold mt-1">
-                      {new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" })}
-                    </div>
-                  </div>
+                <div className="flex items-baseline gap-2.5 text-right shrink-0">
+                  <span className="text-xs text-slate-400 capitalize">
+                    {new Date().toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short" })}
+                  </span>
+                  <span className="text-slate-700" aria-hidden="true">·</span>
+                  <span className="text-lg font-mono font-semibold text-white tabular-nums">
+                    {new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+                  </span>
                 </div>
               </div>
 
-              {/* Seção 1: Indicadores e Métricas Rápidas (KPI Cards) */}
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
-                {/* Total */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-2 hover:border-slate-700 transition-all">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Total Equipe</span>
-                    <div className="w-8 h-8 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300">
-                      <Users className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <div className="text-2xl font-black text-white">{totalColabs}</div>
-                  <div className="text-[11px] text-slate-500 font-medium">{deptosSet.length} departamento(s)</div>
+              {/* Indicadores Rápidos (KPIs neutros, sem bordas coloridas concorrentes) */}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-1.5">
+                  <span className="text-xs text-slate-400 font-medium block">Total Equipe</span>
+                  <div className="text-2xl font-bold text-white tabular-nums">{totalColabs}</div>
+                  <div className="text-[11px] text-slate-500">{deptosSet.length} departamento(s)</div>
                 </div>
 
-                {/* Em Turno Agora */}
-                <div className="bg-slate-900 border border-emerald-500/40 rounded-2xl p-4 shadow-xl space-y-2 relative overflow-hidden hover:border-emerald-500/60 transition-all">
-                  <div className="absolute top-0 right-0 w-16 h-16 bg-emerald-500/10 rounded-full blur-xl pointer-events-none"></div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                      Em Turno Agora
-                    </span>
-                    <div className="w-8 h-8 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-                      <UserCheck className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <div className="text-2xl font-black text-emerald-300">{emTurnoColabs.length}</div>
-                  <div className="text-[11px] text-emerald-400/80 font-medium">
-                    {totalColabs > 0 ? `${Math.round((emTurnoColabs.length / totalColabs) * 100)}% da força de trabalho` : "Nenhum colaborador"}
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-1.5">
+                  <span className="text-xs text-slate-400 font-medium block">Em Turno Agora</span>
+                  <div className="text-2xl font-bold text-emerald-400 tabular-nums">{emTurnoColabs.length}</div>
+                  <div className="text-[11px] text-slate-500">
+                    {totalColabs > 0 ? `${Math.round((emTurnoColabs.length / totalColabs) * 100)}% da equipe` : "Nenhum colaborador"}
                   </div>
                 </div>
 
-                {/* Em Intervalo / Almoço */}
-                <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-4 shadow-xl space-y-2 hover:border-amber-500/50 transition-all">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">Em Intervalo</span>
-                    <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                      <Coffee className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <div className="text-2xl font-black text-amber-300">{emAlmocoColabs.length}</div>
-                  <div className="text-[11px] text-amber-400/80 font-medium">Pausa de almoço / lanche</div>
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-1.5">
+                  <span className="text-xs text-slate-400 font-medium block">Em Intervalo</span>
+                  <div className="text-2xl font-bold text-amber-400 tabular-nums">{emAlmocoColabs.length}</div>
+                  <div className="text-[11px] text-slate-500">Pausa de refeição</div>
                 </div>
 
-                {/* Jornada Concluída */}
-                <div className="bg-slate-900 border border-sky-500/30 rounded-2xl p-4 shadow-xl space-y-2 hover:border-sky-500/50 transition-all">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-sky-400 uppercase tracking-wider">Concluído Hoje</span>
-                    <div className="w-8 h-8 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400">
-                      <CheckCircle2 className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <div className="text-2xl font-black text-sky-300">{concluidosColabs.length}</div>
-                  <div className="text-[11px] text-sky-400/80 font-medium">Expediente finalizado</div>
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-1.5">
+                  <span className="text-xs text-slate-400 font-medium block">Concluído Hoje</span>
+                  <div className="text-2xl font-bold text-white tabular-nums">{concluidosColabs.length}</div>
+                  <div className="text-[11px] text-slate-500">Expediente finalizado</div>
                 </div>
 
-                {/* Taxa de Presença / Atividade */}
-                <div className="bg-slate-900 border border-sky-400/30 rounded-2xl p-4 shadow-xl space-y-2 col-span-2 lg:col-span-1 hover:border-sky-400/50 transition-all">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-sky-400 uppercase tracking-wider">Aderência Hoje</span>
-                    <div className="w-8 h-8 rounded-xl bg-sky-400/10 border border-sky-400/30 flex items-center justify-center text-sky-400">
-                      <BarChart3 className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <div className="text-2xl font-black text-sky-300">{taxaPresenca}%</div>
-                  <div className="text-[11px] text-sky-400/80 font-medium">
-                    {aguardandoColabs.length > 0 ? `${aguardandoColabs.length} aguardando início` : "Equipe 100% iniciada"}
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-1.5 col-span-2 lg:col-span-1">
+                  <span className="text-xs text-slate-400 font-medium block">Aderência Hoje</span>
+                  <div className="text-2xl font-bold text-sky-400 tabular-nums">{taxaPresenca}%</div>
+                  <div className="text-[11px] text-slate-500">
+                    {aguardandoColabs.length > 0 ? `${aguardandoColabs.length} aguardando início` : "Equipe iniciada"}
                   </div>
                 </div>
               </div>
@@ -6480,19 +6220,25 @@ export default function App() {
                               </div>
                             </div>
 
-                            {/* Status Badge */}
-                            <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border flex items-center gap-1.5 shrink-0 ${
+                            {/* Status inline limpo */}
+                            <span className={`text-[11px] font-medium flex items-center gap-1.5 shrink-0 ${
                               emTurno
-                                ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/30 font-bold"
+                                ? "text-emerald-400"
                                 : emAlmoco
-                                ? "bg-amber-500/10 text-amber-300 border-amber-500/30"
+                                ? "text-amber-400"
                                 : status === "concluido"
-                                ? "bg-sky-500/10 text-sky-300 border-sky-500/30"
-                                : "bg-slate-900 text-slate-400 border-slate-800"
+                                ? "text-sky-400"
+                                : "text-slate-500"
                             }`}>
-                              {emTurno && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>}
-                              {emAlmoco && <Coffee className="w-3 h-3 text-amber-400" />}
-                              {status === "concluido" && <Check className="w-3 h-3 text-sky-400" />}
+                              <span className={`w-1.5 h-1.5 rounded-full ${
+                                emTurno
+                                  ? "bg-emerald-400"
+                                  : emAlmoco
+                                  ? "bg-amber-400"
+                                  : status === "concluido"
+                                  ? "bg-sky-400"
+                                  : "bg-slate-600"
+                              }`} />
                               {statusRotulo}
                             </span>
                           </div>
@@ -6753,6 +6499,7 @@ export default function App() {
                     salarioBase: colabAtual.salarioBase,
                     saldoAnteriorBancoMinutos: saldoAnteriorPortal,
                     horarioNominal: infoEscala.horario,
+                    escalaIdPadrao: colabAtual.escalaId,
                     historicoEscalas: colabAtual.historicoEscalas,
                     escalasCatalogo: escalas,
                   });
@@ -6962,27 +6709,17 @@ export default function App() {
         {/* ================= ABA: ALERTAS & INCONSISTÊNCIAS ================= */}
         {abaAtiva === "inconsistencias" && (
           <div className="space-y-6 max-w-6xl mx-auto">
-            <div className="bg-gradient-to-r from-rose-950/40 via-slate-900 to-amber-950/30 border border-rose-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-64 h-64 bg-rose-500/10 rounded-full blur-3xl pointer-events-none"></div>
-              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
-                <div className="space-y-2">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/10 text-rose-400 text-xs font-bold border border-rose-500/20">
-                    <AlertTriangle className="w-3.5 h-3.5" /> Monitoramento em Tempo Real
-                  </span>
-                  <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">Alertas & Inconsistências de Ponto</h2>
-                  <p className="text-sm text-slate-300 max-w-xl leading-relaxed">
-                    Detecção automática de batidas incompletas (ímpares), esquecimentos de marcação e faltas injustificadas na jornada dos colaboradores.
-                  </p>
-                </div>
-                <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 text-center min-w-[200px] shadow-inner">
-                  <div className="text-xs text-slate-400 uppercase font-bold tracking-wider">Inconsistências Ativas</div>
-                  <div className="text-3xl font-extrabold text-rose-400 mt-1">
-                    {calcularInconsistenciasGerais().length}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-1">
-                    Competência {new Date().toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}
-                  </div>
-                </div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800/70">
+              <p className="text-xs text-slate-400">
+                Batidas incompletas, esquecimentos e faltas injustificadas detectados automaticamente.
+              </p>
+              <div className="flex items-center gap-2 text-xs text-slate-400 shrink-0 tabular-nums">
+                <strong className={calcularInconsistenciasGerais().length > 0 ? "text-rose-400 text-sm" : "text-emerald-400 text-sm"}>
+                  {calcularInconsistenciasGerais().length}
+                </strong>
+                <span>ativo(s)</span>
+                <span className="text-slate-700" aria-hidden="true">·</span>
+                <span className="capitalize">{new Date().toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</span>
               </div>
             </div>
 
@@ -7055,32 +6792,18 @@ export default function App() {
         {/* ================= ABA: SOLICITAÇÕES & ATESTADOS ================= */}
         {abaAtiva === "solicitacoes" && (
           <div className="space-y-6 max-w-6xl mx-auto">
-            <div className="bg-gradient-to-r from-sky-950/70 via-slate-900 to-sky-900/40 border border-sky-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-64 h-64 bg-sky-400/10 rounded-full blur-3xl pointer-events-none"></div>
-              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
-                <div className="space-y-2">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/15 text-sky-400 text-xs font-bold border border-sky-400/25">
-                    <FileCheck2 className="w-3.5 h-3.5" /> Gestão de Ponto & DP
-                  </span>
-                  <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">Solicitações de Ajuste & Atestados Médicos</h2>
-                  <p className="text-sm text-slate-300 max-w-xl leading-relaxed">
-                    Valide atestados médicos, esquecimentos de ponto e justificativas enviados pelos colaboradores. A aprovação integra automaticamente os dados na folha de ponto.
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 text-center min-w-[140px] shadow-inner">
-                    <div className="text-xs text-slate-400 uppercase font-bold tracking-wider">Pendentes</div>
-                    <div className="text-2xl font-extrabold text-amber-400 mt-1">
-                      {solicitacoes.filter((s) => s.status === "Pendente").length}
-                    </div>
-                  </div>
-                  <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 text-center min-w-[140px] shadow-inner">
-                    <div className="text-xs text-slate-400 uppercase font-bold tracking-wider">Total Geral</div>
-                    <div className="text-2xl font-extrabold text-sky-400 mt-1">
-                      {solicitacoes.length}
-                    </div>
-                  </div>
-                </div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800/70">
+              <p className="text-xs text-slate-400">
+                Valide atestados médicos, esquecimentos e justificativas enviados pelos colaboradores.
+              </p>
+              <div className="flex items-center gap-3 text-xs text-slate-400 shrink-0 tabular-nums">
+                <span>
+                  Pendentes: <strong className="text-amber-400">{solicitacoes.filter((s) => s.status === "Pendente").length}</strong>
+                </span>
+                <span className="text-slate-700" aria-hidden="true">·</span>
+                <span>
+                  Total: <strong className="text-white">{solicitacoes.length}</strong>
+                </span>
               </div>
             </div>
 
@@ -7228,29 +6951,17 @@ export default function App() {
         {/* ================= ABA 1: DIGITALIZAR FOLHA ================= */}
         {abaAtiva === "digitalizar" && (
           <div className="space-y-6">
-            {/* Banner de Critérios Rápidos */}
-            <div className="bg-gradient-to-r from-sky-950/40 via-slate-900 to-emerald-950/30 border border-sky-500/20 rounded-2xl p-5 shadow-xl">
-              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-sky-400 font-bold text-sm">
-                    <Sparkles className="w-4 h-4" />
-                    <span>Regras do WhatsApp Integradas Automaticamente</span>
-                  </div>
-                  <p className="text-xs text-slate-300 max-w-3xl leading-relaxed">
-                    Basta enviar a foto ou arquivo escaneado do cartão de ponto. O sistema lê as batidas diárias com IA e calcula: 
-                    <strong className="text-white"> Adicional Noturno (22h-05h)</strong>, 
-                    <strong className="text-white"> Banco de Horas (máx 2h/dia e sábados até 2h)</strong>, 
-                    <strong className="text-white"> Horas Extras 50% (excedentes &gt; 2h, sábados acima de 2h e almoço &lt; 1h)</strong> e 
-                    <strong className="text-white"> Horas Extras 100% (domingos e feriados sem folga)</strong>.
-                  </p>
-                </div>
-                <button
-                  onClick={handleCarregarExemploPronto}
-                  className="px-4 py-2.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-sky-600/30 transition-all flex items-center gap-2 shrink-0"
-                >
-                  <Play className="w-3.5 h-3.5" /> Testar com Folha Exemplo
-                </button>
-              </div>
+            {/* Barra compacta com ação de exemplo */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800/70">
+              <p className="text-xs text-slate-400 max-w-2xl">
+                Envie a foto ou PDF do cartão de ponto para leitura automática com aplicação das regras configuradas em Critérios.
+              </p>
+              <button
+                onClick={handleCarregarExemploPronto}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 text-xs font-medium rounded-xl transition-colors flex items-center gap-2 shrink-0"
+              >
+                <Play className="w-3.5 h-3.5 text-sky-400" /> Testar com Folha Exemplo
+              </button>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -7769,7 +7480,7 @@ export default function App() {
             </div>
 
             {/* Seletor de Competência / Mês e Situação do Banco de Horas */}
-            <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-sky-950/40 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs">
               <div className="flex flex-wrap items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400">
                   <Calendar className="w-5 h-5" />
@@ -8340,8 +8051,31 @@ export default function App() {
 
         {/* ================= ABA 4: CRITÉRIOS DA EMPRESA (WHATSAPP) ================= */}
         {abaAtiva === "criterios" && (
-          <div className="space-y-6 max-w-4xl mx-auto">
-            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-6">
+          <div className="space-y-5 max-w-4xl mx-auto">
+            {/* Sub-abas de Critérios */}
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl text-xs">
+              {[
+                { id: "regras", label: "Regras de Apuração" },
+                { id: "feriados", label: `Feriados (${criterios.feriadosFixos?.length || 0})` },
+                { id: "sede", label: "Localização da Sede (GPS)" },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSubAbaCriterios(tab.id as "regras" | "feriados" | "sede")}
+                  className={`px-3.5 py-2 rounded-lg font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    subAbaCriterios === tab.id
+                      ? "bg-slate-800 text-white font-semibold"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {subAbaCriterios === "regras" && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6">
               <div className="flex items-center justify-between pb-4 border-b border-slate-800">
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
@@ -8433,6 +8167,92 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* 5. Sábado como DSR (Nova Legislação Escala 5x2 - Hora 100%) */}
+                {(() => {
+                  const escalasComSabadoDSR = escalas.filter((esc) =>
+                    resolverSabadoComoDSR({
+                      horario: esc.horario,
+                      tipoEscala: esc.tipo,
+                      criterios,
+                    })
+                  ).length;
+                  const colabsComSabadoDSR = colaboradores.filter((c) => {
+                    const info = resolverEscalaEHorarioColaborador(c, escalas);
+                    return resolverSabadoComoDSR({
+                      horario: info.horario,
+                      tipoEscala: info.tipoEscala || info.escala?.tipo,
+                      criterios,
+                    });
+                  }).length;
+                  return (
+                    <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-start justify-between gap-3.5">
+                      <div className="flex items-start gap-3.5">
+                        <div className="w-8 h-8 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
+                          <CalendarClock className="w-4 h-4" />
+                        </div>
+                        <div className="space-y-1.5">
+                          <strong className="text-white text-sm block">5. Sábado como DSR / Descanso (Nova Legislação Escala 5x2 - Hora 100%)</strong>
+                          <p className="text-slate-400 leading-relaxed font-sans">
+                            "Aplica automaticamente sábado como DSR (hora trabalhada paga a 100%) para as escalas 5x2. Outras escalas (6x1, 12x36, etc.) mantêm sua regra própria ou podem ser configuradas individualmente na Gestão de Escalas."
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            <span className="inline-block text-[11px] text-cyan-300 font-mono bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded">
+                              {criterios.sabadoComoDSR ? "Regra global 5x2 ativada (100%)" : "Regra global 5x2 desativada"}
+                            </span>
+                            <span className="inline-block text-[11px] text-slate-300 font-mono bg-slate-900 border border-slate-700 px-2 py-0.5 rounded">
+                              {escalasComSabadoDSR} escala(s) e {colabsComSabadoDSR} colaborador(es) com Sáb. DSR
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-col sm:items-end gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const novo = !criterios.sabadoComoDSR;
+                            const atualizados = { ...criterios, sabadoComoDSR: novo };
+                            setCriterios(atualizados);
+                            try {
+                              localStorage.setItem("ac_gestor_criterios", JSON.stringify(atualizados));
+                              setDoc(
+                                doc(db, "configuracoes", "criterios"),
+                                cleanForFirestore({ id: "criterios", ...atualizados }),
+                                { merge: true }
+                              ).catch(() => {});
+                              fetch("/api/criterios", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify(atualizados),
+                              }).catch(() => {});
+                            } catch {}
+                            showToast(
+                              "sucesso",
+                              "Critério Atualizado",
+                              novo
+                                ? "Escalas 5x2 passam a tratar sábado como DSR (Hora 100%)."
+                                : "Regra global 5x2 desativada (overrides por escala mantidos)."
+                            );
+                          }}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all border shrink-0 ${
+                            criterios.sabadoComoDSR
+                              ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40 hover:bg-cyan-500/30"
+                              : "bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700"
+                          }`}
+                        >
+                          {criterios.sabadoComoDSR ? "5x2 Ativado (100%)" : "Ativar Nova Legislação"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAbaAtiva("escalas")}
+                          className="text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold underline underline-offset-2 transition-colors"
+                        >
+                          Gerenciar por Escala
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {/* 6. Almoço < 1h com HE 50% */}
                 <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-start gap-3.5">
                   <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
@@ -8482,9 +8302,11 @@ export default function App() {
                 </div>
               </div>
             </div>
+            )}
 
             {/* SEÇÃO DE LOCALIZAÇÃO DA SEDE DA EMPRESA (GPS) */}
-            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-5">
+            {subAbaCriterios === "sede" && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
@@ -8628,9 +8450,11 @@ export default function App() {
                 </div>
               </form>
             </div>
+            )}
 
             {/* SEÇÃO DE FERIADOS FIXOS RECORRENTES ANUAIS */}
-            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-6">
+            {subAbaCriterios === "feriados" && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
@@ -8655,6 +8479,7 @@ export default function App() {
                         salarioBase: fechamentoAtual.salarioBase,
                         saldoAnteriorBancoMinutos: fechamentoAtual.saldoAnteriorBancoMinutos,
                         horarioNominal: colabFer?.horarioTrabalho,
+                        escalaIdPadrao: colabFer?.escalaId,
                         historicoEscalas: colabFer?.historicoEscalas,
                         escalasCatalogo: escalas,
                       });
@@ -8807,6 +8632,7 @@ export default function App() {
                 </div>
               </div>
             </div>
+            )}
           </div>
         )}
 
@@ -8814,44 +8640,34 @@ export default function App() {
         {(() => { console.log("Rendering Escalas View, abaAtiva:", abaAtiva); return null; })()}
         {abaAtiva === "escalas" && (
           <div className="space-y-6">
-            {/* Header da Aba de Escalas */}
-            <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-emerald-950/40 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-4">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                      <CalendarClock className="w-5 h-5 text-emerald-400" /> Gestão de Escalas & Horários de Trabalho
-                    </h2>
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono">
-                      {escalas.length} Cadastradas
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                    Crie e personalize as escalas da empresa (5x2, 6x1, 12x36 ou personalizadas), estipule horários de entrada, almoço, saída e sábados, e vincule cada escala aos colaboradores individualmente ou em lote.
-                  </p>
-                </div>
+            {/* Barra compacta de ações da aba Escalas */}
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs text-slate-400">
+                  {escalas.length} escala(s) cadastrada(s) · Configure horários e regras de sábado por regime.
+                </p>
 
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => handleAbrirModalAlterarEscala()}
-                    className="px-4 py-2.5 bg-sky-500/15 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer"
+                    className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
                     title="Alterar a escala de colaboradores especificando a data de início (meio do mês)"
                   >
-                    <Calendar className="w-4 h-4" /> Alterar Escala por Data
+                    <Calendar className="w-3.5 h-3.5 text-slate-400" /> Alterar por Data
                   </button>
                   <button
                     type="button"
                     onClick={handleAbrirNovaEscala}
-                    className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-emerald-600/30 flex items-center gap-2 transition-all shrink-0"
+                    className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0"
                   >
-                    <Plus className="w-4 h-4" /> Criar Nova Escala
+                    <Plus className="w-3.5 h-3.5" /> Nova Escala
                   </button>
                 </div>
               </div>
 
               {/* Barra de Filtros e Busca de Escalas */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-3 border-t border-slate-800">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pb-4 border-b border-slate-800/70">
                 <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
                   <span className="text-xs text-slate-500 font-semibold mr-1 flex items-center gap-1">
                     <Layers className="w-3.5 h-3.5" /> Filtrar:
@@ -8937,18 +8753,17 @@ export default function App() {
                   return (
                     <div
                       key={esc.id}
-                      className={`bg-slate-900 border ${corBorda} rounded-3xl p-5 shadow-xl space-y-4 flex flex-col justify-between transition-all`}
+                      className="bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl p-5 space-y-4 flex flex-col justify-between transition-colors"
                     >
                       <div className="space-y-3">
-                        {/* Tags e Ações Rápidas */}
+                        {/* Metadados limpos e Ações Rápidas */}
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider ${badgeCor}`}>
+                          <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium">
+                            <span className="uppercase tracking-wider text-sky-400 font-semibold">
                               {esc.tipo}
                             </span>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-950 text-slate-300 border border-slate-800">
-                              {esc.cargaSemanalHoras}h/sem
-                            </span>
+                            <span className="text-slate-700" aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">{esc.cargaSemanalHoras}h/sem</span>
                           </div>
 
                           <div className="flex items-center gap-1">
@@ -9014,23 +8829,47 @@ export default function App() {
 
                             <div className="bg-slate-900/80 p-2 rounded-xl border border-slate-800/80">
                               <span className="text-[9px] text-slate-500 block uppercase">Sábado / Folga</span>
-                              {esc.horario.sabadoAtivo ? (
-                                <>
-                                  <span className="text-amber-300 font-bold block">
-                                    {esc.horario.sabadoEntrada || "08:00"} às {esc.horario.sabadoSaida || "12:00"}
-                                  </span>
-                                  <span className="text-[10px] text-indigo-300 block mt-0.5 font-sans">
-                                    Trabalho habitual
-                                  </span>
-                                </>
-                              ) : (
-                                <>
-                                  <span className="text-slate-400 block font-sans">Folga</span>
-                                  <span className="text-[10px] text-slate-600 block mt-0.5 font-sans">
-                                    Sábado livre
-                                  </span>
-                                </>
-                              )}
+                              {(() => {
+                                const sabadoDSREscala = resolverSabadoComoDSR({
+                                  horario: esc.horario,
+                                  tipoEscala: esc.tipo,
+                                  criterios,
+                                });
+                                if (sabadoDSREscala) {
+                                  return (
+                                    <>
+                                      <span className="text-cyan-300 font-bold block font-sans">
+                                        DSR (HE 100%)
+                                      </span>
+                                      <span className="text-[10px] text-cyan-400/80 block mt-0.5 font-sans">
+                                        {typeof esc.horario.sabadoComoDSR === "boolean"
+                                          ? "Definido na escala"
+                                          : "Via critério 5x2"}
+                                      </span>
+                                    </>
+                                  );
+                                }
+                                if (esc.horario.sabadoAtivo) {
+                                  return (
+                                    <>
+                                      <span className="text-amber-300 font-bold block">
+                                        {esc.horario.sabadoEntrada || "08:00"} às {esc.horario.sabadoSaida || "12:00"}
+                                      </span>
+                                      <span className="text-[10px] text-indigo-300 block mt-0.5 font-sans">
+                                        Trabalho habitual
+                                      </span>
+                                    </>
+                                  );
+                                }
+                                return (
+                                  <>
+                                    <span className="text-slate-400 block font-sans">Folga</span>
+                                    <span className="text-[10px] text-slate-600 block mt-0.5 font-sans">
+                                      2h banco + HE 50%
+                                    </span>
+                                  </>
+                                );
+                              })()}
                             </div>
                           </div>
 
@@ -9113,49 +8952,39 @@ export default function App() {
         {/* ================= ABA 6: COLABORADORES & HORÁRIOS ================= */}
         {abaAtiva === "colaboradores" && (
           <div className="space-y-6">
-            {/* Header da Aba de Colaboradores */}
-            <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-sky-950/40 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-4">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                      <Users className="w-5 h-5 text-sky-400" /> Gestão de Colaboradores, Horários & Banco Inicial
-                    </h2>
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-500/10 text-sky-400 border border-sky-500/20 font-mono">
-                      {colaboradores.length} Cadastrados
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                    Cadastre novos colaboradores, configure o horário contratual de trabalho de cada um e lance o saldo acumulado de banco de horas prévio ao início do uso do sistema.
-                  </p>
-                </div>
+            {/* Barra compacta de ações da aba Colaboradores */}
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs text-slate-400">
+                  {colaboradores.length} colaborador(es) cadastrado(s) · Gerencie escalas, férias e saldo inicial.
+                </p>
 
-                <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => handleAbrirModalAlterarEscala()}
-                    className="px-3.5 py-2.5 bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     title="Alterar a escala de colaboradores a partir de uma data específica (meio do mês)"
                   >
-                    <CalendarClock className="w-3.5 h-3.5" /> Alterar Escala por Data
+                    <CalendarClock className="w-3.5 h-3.5 text-slate-400" /> Alterar Escala
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleAbrirModalFerias()}
-                    className="px-3.5 py-2.5 bg-sky-500/15 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     title="Programar período de férias para que não sejam computadas na folha de ponto"
                   >
-                    <Palmtree className="w-3.5 h-3.5" /> Programar Férias
+                    <Palmtree className="w-3.5 h-3.5 text-slate-400" /> Férias
                   </button>
 
                   <button
                     type="button"
                     onClick={handleLimparRegistrosPonto}
-                    className="px-3.5 py-2.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all"
+                    className="px-3 py-2 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
                     title="Limpar somente as batidas e registros de ponto para iniciar hoje, mantendo funcionários e banco de horas"
                   >
-                    <Trash2 className="w-3.5 h-3.5" /> Limpar Batidas de Ponto
+                    <Trash2 className="w-3.5 h-3.5" /> Limpar Batidas
                   </button>
 
                   <button
@@ -9168,15 +8997,15 @@ export default function App() {
                         handleAbrirNovoColaborador();
                       }
                     }}
-                    className="px-4 py-2.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-sky-600/30 flex items-center justify-center gap-2 transition-all"
+                    className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                   >
                     {subAbaColaborador === "novo" ? (
                       <>
-                        <Eye className="w-4 h-4" /> Ver Lista de Colaboradores
+                        <Eye className="w-3.5 h-3.5" /> Ver Lista
                       </>
                     ) : (
                       <>
-                        <UserPlus className="w-4 h-4" /> + Cadastrar Novo Colaborador
+                        <UserPlus className="w-3.5 h-3.5" /> Novo Colaborador
                       </>
                     )}
                   </button>
@@ -9814,13 +9643,12 @@ export default function App() {
                           {/* Cabeçalho do Card */}
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex items-center gap-3">
-                              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-sky-500/25 to-sky-700/20 border border-sky-500/30 flex items-center justify-center text-sky-300 font-bold text-base shrink-0 shadow-inner">
+                              <div className="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-200 font-semibold text-sm shrink-0">
                                 {c.nome.charAt(0)}
                               </div>
                               <div>
-                                <h4 className="font-bold text-white text-sm leading-tight">{c.nome}</h4>
-                                <span className="text-xs text-sky-400 font-semibold block">{c.cargo}</span>
-                                <span className="text-[11px] text-slate-400 block">{c.departamento || "Geral"}</span>
+                                <h4 className="font-semibold text-white text-sm leading-tight">{c.nome}</h4>
+                                <span className="text-xs text-slate-400 block mt-0.5">{c.cargo} · {c.departamento || "Geral"}</span>
                               </div>
                             </div>
 
@@ -10785,6 +10613,51 @@ export default function App() {
                       </div>
                     </>
                   )}
+
+                  {/* Regra de Sábado (Legislação 5x2 — DSR 100%) */}
+                  <div className="p-4 rounded-2xl bg-slate-950 border border-cyan-500/20 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <label className="block text-xs font-bold text-cyan-300">
+                          Regra de Sábado (Legislação 5x2)
+                        </label>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Defina se sábados trabalhados nesta escala contam como DSR (hora extra 100%) ou seguem o regime padrão.
+                        </p>
+                      </div>
+                      <select
+                        value={formEscalaSabadoComoDSR}
+                        onChange={(e) => setFormEscalaSabadoComoDSR(e.target.value as "auto" | "sim" | "nao")}
+                        className="bg-slate-900 border border-cyan-500/30 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-cyan-400 shrink-0"
+                      >
+                        <option value="auto">Seguir critério geral 5x2</option>
+                        <option value="sim">Sempre DSR (HE 100%)</option>
+                        <option value="nao">Sempre padrão (2h banco + HE 50%)</option>
+                      </select>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400">
+                      Resultado efetivo:{" "}
+                      {resolverSabadoComoDSR({
+                        horario: {
+                          entrada: formEscalaEntrada,
+                          almocoSaida: formEscalaAlmocoSaida,
+                          almocoRetorno: formEscalaAlmocoRetorno,
+                          saida: formEscalaSaida,
+                          sabadoAtivo: formEscalaSabadoAtivo,
+                          sabadoComoDSR:
+                            formEscalaSabadoComoDSR === "auto"
+                              ? undefined
+                              : formEscalaSabadoComoDSR === "sim",
+                        },
+                        tipoEscala: formEscalaTipo,
+                        criterios,
+                      }) ? (
+                        <span className="text-cyan-300 font-semibold">Sábado como DSR (HE 100%)</span>
+                      ) : (
+                        <span className="text-amber-300 font-semibold">Padrão (2h banco + HE 50%)</span>
+                      )}
+                    </div>
+                  </div>
 
                   {/* Opção de atualizar colaboradores vinculados */}
                   {escalaEditando && (

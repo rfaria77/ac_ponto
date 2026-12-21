@@ -115,6 +115,7 @@ export const ModalAlterarEscalaComData: React.FC<ModalAlterarEscalaComDataProps>
   const [customSabadoAtivo, setCustomSabadoAtivo] = useState<boolean>(false);
   const [customSabadoEntrada, setCustomSabadoEntrada] = useState<string>("08:00");
   const [customSabadoSaida, setCustomSabadoSaida] = useState<string>("12:00");
+  const [customSabadoComoDSR, setCustomSabadoComoDSR] = useState<boolean>(false);
 
   useEffect(() => {
     if (!aberta) return;
@@ -146,6 +147,7 @@ export const ModalAlterarEscalaComData: React.FC<ModalAlterarEscalaComDataProps>
       setCustomSabadoAtivo(Boolean(horBase.sabadoAtivo));
       setCustomSabadoEntrada(horBase.sabadoEntrada || "08:00");
       setCustomSabadoSaida(horBase.sabadoSaida || "12:00");
+      setCustomSabadoComoDSR(Boolean(horBase.sabadoComoDSR));
     }
   }, [aberta, colaboradoresIniciaisIds, escalaInicialId, colaboradores, escalas]);
 
@@ -200,6 +202,7 @@ export const ModalAlterarEscalaComData: React.FC<ModalAlterarEscalaComDataProps>
           sabadoAtivo: customSabadoAtivo,
           sabadoEntrada: customSabadoAtivo ? customSabadoEntrada : undefined,
           sabadoSaida: customSabadoAtivo ? customSabadoSaida : undefined,
+          sabadoComoDSR: customSabadoComoDSR,
         };
 
     const nomeFinal = escalaEscolhidaObj
@@ -352,7 +355,9 @@ export const ModalAlterarEscalaComData: React.FC<ModalAlterarEscalaComDataProps>
                   • Saída: <strong className="text-white">{escalaEscolhidaObj.horario.saida}</strong>
                 </span>
                 <span className="text-amber-300 font-sans">
-                  {escalaEscolhidaObj.horario.sabadoAtivo
+                  {escalaEscolhidaObj.horario.sabadoComoDSR
+                    ? "Sáb: DSR (HE 100%)"
+                    : escalaEscolhidaObj.horario.sabadoAtivo
                     ? `Sáb: ${escalaEscolhidaObj.horario.sabadoEntrada || "08:00"}–${escalaEscolhidaObj.horario.sabadoSaida || "12:00"}`
                     : "Sáb: Folga"}
                 </span>
@@ -424,6 +429,15 @@ export const ModalAlterarEscalaComData: React.FC<ModalAlterarEscalaComDataProps>
                       />
                     </div>
                   )}
+                  <label className="flex items-center gap-2 cursor-pointer text-[11px] text-cyan-300">
+                    <input
+                      type="checkbox"
+                      checked={customSabadoComoDSR}
+                      onChange={(e) => setCustomSabadoComoDSR(e.target.checked)}
+                      className="rounded text-cyan-500 bg-slate-900 border-slate-700"
+                    />
+                    <span>Sábado como DSR (5x2 — Hora 100%)</span>
+                  </label>
                 </div>
               </div>
             )}

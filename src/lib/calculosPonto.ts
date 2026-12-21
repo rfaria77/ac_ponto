@@ -41,6 +41,7 @@ export interface HorarioTrabalhoColab {
   sabadoAtivo?: boolean;
   sabadoEntrada?: string;
   sabadoSaida?: string;
+  sabadoComoDSR?: boolean; // Sobrescrita por escala/vigência: true = DSR (HE 100%), false = padrão (2h banco + HE 50%), undefined = segue critério global 5x2
   diferenciarPorDia?: boolean; // Se true, utiliza a grade diária abaixo
   diasSemanaConfig?: Partial<Record<DiasSemanaChave, HorarioDiaSemana>>;
 }
@@ -95,6 +96,7 @@ export interface CriteriosApuracao {
   percentualAdicionalNoturno: number; // 20%
   toleranciaMinutos: number; // 10 min
   jornadaPadraoMinutos: number; // 480 min (8h)
+  sabadoComoDSR: boolean; // Nova legislação de escala 5x2 (Sábado como DSR / Hora 100%)
   feriadosFixos: FeriadoFixo[]; // Feriados fixos recorrentes anuais
 }
 
@@ -111,6 +113,7 @@ export const CRITERIOS_PADRAO: CriteriosApuracao = {
   percentualAdicionalNoturno: 20,
   toleranciaMinutos: 10,
   jornadaPadraoMinutos: 480, // 8h
+  sabadoComoDSR: false,
   feriadosFixos: FERIADOS_FIXOS_PADRAO,
 };
 
@@ -133,13 +136,16 @@ export interface ResumoMensalFechamento {
   saldoAcumuladoFinalMinutos: number;
   // Horas Extras Pagas
   totalHE50Minutos: number; // Excedente > 2h + Supressão almoço
-  totalHE100Minutos: number; // Domingos e Feriados sem folga
+  totalHE100Minutos: number; // Domingos, Feriados e Sábados DSR sem folga
+  totalHE100SabadoMinutos?: number; // Parcela da HE 100% originada especificamente em Sábado DSR (5x2)
   totalAdicionalNoturnoMinutos: number; // 22h às 05h
+  sabadoComoDSRAtivo?: boolean; // Indica se o regime do colaborador aplica Sábado como DSR (5x2)
   // Estimativas financeiras
   salarioBase: number;
   valorHora: number;
   valorEstimadoHE50: number;
   valorEstimadoHE100: number;
+  valorEstimadoHE100Sabado?: number; // Custo estimado somente da HE 100% de Sábado DSR
   valorEstimadoAdicNoturno: number;
   valorTotalProventosExtras: number;
   dias: BatidaDia[];
@@ -304,6 +310,31 @@ export function resolverHorarioParaData(params: {
   };
 }
 
+/**
+ * Define se o Sábado deve ser tratado como DSR (HE 100%) para uma escala/dia específico.
+ * Prioridade:
+ *  1. Configuração explícita na escala/vigência (`horario.sabadoComoDSR === true | false`)
+ *  2. Critério global `criterios.sabadoComoDSR` aplicado automaticamente apenas ao regime 5x2
+ *     (ou, quando não houver escala no catálogo, a horários sem sábado habitual ativo).
+ */
+export function resolverSabadoComoDSR(params: {
+  horario?: HorarioTrabalhoColab;
+  tipoEscala?: string;
+  criterios?: Pick<CriteriosApuracao, "sabadoComoDSR">;
+}): boolean {
+  const { horario, tipoEscala, criterios } = params;
+  if (typeof horario?.sabadoComoDSR === "boolean") {
+    return horario.sabadoComoDSR;
+  }
+  if (criterios?.sabadoComoDSR) {
+    if (tipoEscala) {
+      return tipoEscala === "5x2";
+    }
+    return !horario?.sabadoAtivo;
+  }
+  return false;
+}
+
 export interface ResumoEscalaPeriodoMes {
   escalaId?: string;
   nomeEscala: string;
@@ -413,6 +444,7 @@ export function calcularFechamentoMensal(
     saldoAnteriorBancoMinutos?: number;
     jornadaDiariaMinutos?: number;
     horarioNominal?: HorarioTrabalhoColab;
+    escalaIdPadrao?: string;
     historicoEscalas?: VigenciaEscalaColab[];
     escalasCatalogo?: EscalaCatalogoBasica[];
   }
@@ -423,6 +455,8 @@ export function calcularFechamentoMensal(
   let totalBancoDebitos = 0;
   let totalHE50 = 0;
   let totalHE100 = 0;
+  let totalHE100Sabado = 0;
+  let algumSabadoComoDSR = false;
   let totalNoturno = 0;
   let diasTrabalhados = 0;
   let diasFalta = 0;
@@ -479,13 +513,34 @@ export function calcularFechamentoMensal(
     const dataDiaNormalizada =
       d.dataStr ||
       `${String(d.dia).padStart(2, "0")}/${String(mesNumero).padStart(2, "0")}/${anoNumero}`;
-    const horarioDoDia =
-      resolverHorarioParaData({
-        dataStr: dataDiaNormalizada,
-        horarioPadrao: dadosGerais.horarioNominal,
-        historicoEscalas: dadosGerais.historicoEscalas,
-        escalasCatalogo: dadosGerais.escalasCatalogo,
-      }).horario || dadosGerais.horarioNominal;
+    const resHorarioDia = resolverHorarioParaData({
+      dataStr: dataDiaNormalizada,
+      horarioPadrao: dadosGerais.horarioNominal,
+      escalaIdPadrao: dadosGerais.escalaIdPadrao,
+      historicoEscalas: dadosGerais.historicoEscalas,
+      escalasCatalogo: dadosGerais.escalasCatalogo,
+    });
+    const horarioDoDia = resHorarioDia.horario || dadosGerais.horarioNominal;
+    const escalaDoDiaObj = resHorarioDia.escalaId
+      ? dadosGerais.escalasCatalogo?.find((e) => e.id === resHorarioDia.escalaId)
+      : undefined;
+    const sabadoEhDSRNoDia = resolverSabadoComoDSR({
+      horario: horarioDoDia,
+      tipoEscala: escalaDoDiaObj?.tipo,
+      criterios,
+    });
+    if (d.diaSemana === "Sáb" && sabadoEhDSRNoDia) {
+      algumSabadoComoDSR = true;
+      if (
+        !d.ehFeriado &&
+        (!d.observacao ||
+          d.observacao === "Folga" ||
+          d.observacao === "Normal" ||
+          d.observacao.toLowerCase().includes("sábado trabalhado"))
+      ) {
+        d.observacao = "DSR (Sáb. 5x2)";
+      }
+    }
 
     const cfgDia = horarioDoDia?.diferenciarPorDia
       ? horarioDoDia.diasSemanaConfig?.[d.diaSemana]
@@ -498,6 +553,7 @@ export function calcularFechamentoMensal(
       obsLower.includes("folga") ||
       obsLower.includes("dsr") ||
       d.diaSemana === "Dom" ||
+      (d.diaSemana === "Sáb" && sabadoEhDSRNoDia) ||
       Boolean(cfgDia && !cfgDia.ativo);
 
     if (ehFerias) {
@@ -577,9 +633,8 @@ export function calcularFechamentoMensal(
       d.minutosAlmocoSuprimido = 0;
     }
 
-    // CRITÉRIO: Domingo ou Feriado sem folga compensatória = 100%
-    // "Se trabalhar domingo ou feriado sem a folga compensatória deverá ser pago 100%"
-    if (d.ehFeriado || d.diaSemana === "Dom") {
+    // CRITÉRIO: Domingo, Feriado ou Sábado considerado DSR na escala do colaborador (Escala 5x2 - Hora 100%)
+    if (d.ehFeriado || d.diaSemana === "Dom" || (d.diaSemana === "Sáb" && sabadoEhDSRNoDia)) {
       if (tempoTrabalhado > 0) {
         if (d.folgaCompensatoria) {
           // Teve folga compensatória na semana: vai para banco normal
@@ -587,6 +642,9 @@ export function calcularFechamentoMensal(
         } else {
           // Sem folga: 100% pago
           he100 += tempoTrabalhado;
+          if (d.diaSemana === "Sáb" && sabadoEhDSRNoDia && !d.ehFeriado) {
+            totalHE100Sabado += tempoTrabalhado;
+          }
         }
       }
     }
@@ -654,10 +712,12 @@ export function calcularFechamentoMensal(
 
   const horasDecHE50 = minutosParaDecimal(totalHE50);
   const horasDecHE100 = minutosParaDecimal(totalHE100);
+  const horasDecHE100Sabado = minutosParaDecimal(totalHE100Sabado);
   const horasDecNoturno = minutosParaDecimal(totalNoturno);
 
   const valorEstimadoHE50 = horasDecHE50 * (valorHora * 1.5);
   const valorEstimadoHE100 = horasDecHE100 * (valorHora * 2.0);
+  const valorEstimadoHE100Sabado = horasDecHE100Sabado * (valorHora * 2.0);
   const valorEstimadoAdicNoturno = horasDecNoturno * (valorHora * (criterios.percentualAdicionalNoturno / 100));
   const valorTotalProventos = valorEstimadoHE50 + valorEstimadoHE100 + valorEstimadoAdicNoturno;
 
@@ -679,11 +739,14 @@ export function calcularFechamentoMensal(
     saldoAcumuladoFinalMinutos: saldoAcumuladoFinal,
     totalHE50Minutos: totalHE50,
     totalHE100Minutos: totalHE100,
+    totalHE100SabadoMinutos: totalHE100Sabado,
     totalAdicionalNoturnoMinutos: totalNoturno,
+    sabadoComoDSRAtivo: algumSabadoComoDSR,
     salarioBase: salario,
     valorHora: Math.round(valorHora * 100) / 100,
     valorEstimadoHE50: Math.round(valorEstimadoHE50 * 100) / 100,
     valorEstimadoHE100: Math.round(valorEstimadoHE100 * 100) / 100,
+    valorEstimadoHE100Sabado: Math.round(valorEstimadoHE100Sabado * 100) / 100,
     valorEstimadoAdicNoturno: Math.round(valorEstimadoAdicNoturno * 100) / 100,
     valorTotalProventosExtras: Math.round(valorTotalProventos * 100) / 100,
     dias: diasApurados,
@@ -1195,6 +1258,7 @@ export function calcularSaldoAnteriorAutomaticoParaMes(params: {
       salarioBase: colaborador.salarioBase,
       saldoAnteriorBancoMinutos: saldoCorrente,
       horarioNominal: horarioNominal || colaborador.horarioTrabalho,
+      escalaIdPadrao: colaborador.escalaId,
       historicoEscalas: colaborador.historicoEscalas,
       escalasCatalogo,
     });
