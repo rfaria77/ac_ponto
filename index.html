@@ -20,6 +20,20 @@
     <meta property="og:description" content="Sistema de ponto eletrônico A&C com validação por geolocalização e auditoria biométrica por Inteligência Artificial." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function () {
+        try {
+          var tema = localStorage.getItem("ac_tema_preferido");
+          if (tema === "claro" || tema === "escuro") {
+            document.documentElement.setAttribute("data-theme", tema);
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) {
+              meta.setAttribute("content", tema === "claro" ? "#f1f5f9" : "#0a1c2e");
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

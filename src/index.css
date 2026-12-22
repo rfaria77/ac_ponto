@@ -38,6 +38,10 @@
 }
 
 @layer base {
+  html {
+    color-scheme: dark;
+  }
+
   html,
   body {
     background-color: #06121e;
@@ -45,9 +49,227 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    transition: background-color 180ms ease, color 180ms ease;
   }
 
   .font-mono {
     font-variant-numeric: tabular-nums;
   }
 }
+
+/* ============================================================================
+   TEMA CLARO (A&C Saúde e Segurança do Trabalho)
+   Invertendo superfícies neutras para branco gelo / azul suave institucional,
+   preservando contraste alto em textos, botões sólidos, modais e impressão.
+   ============================================================================ */
+html[data-theme="claro"] {
+  color-scheme: light;
+
+  --color-slate-50: #081826;
+  --color-slate-100: #0f2537;
+  --color-slate-200: #1e293b;
+  --color-slate-300: #334155;
+  --color-slate-400: #475569;
+  --color-slate-500: #64748b;
+  --color-slate-600: #94a3b8;
+  --color-slate-700: #cbd5e1;
+  --color-slate-800: #e2e8f0;
+  --color-slate-900: #ffffff;
+  --color-slate-950: #f1f5f9;
+}
+
+html[data-theme="claro"],
+html[data-theme="claro"] body {
+  background-color: #f1f5f9;
+  color: #0f2537;
+}
+
+/* Inputs, selects e textareas ganham fundo levemente rebaixado para destacar no card branco */
+html[data-theme="claro"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.bg-transparent),
+html[data-theme="claro"] select:not(.bg-transparent),
+html[data-theme="claro"] textarea:not(.bg-transparent) {
+  background-color: #f8fafc;
+  color: #0f2537;
+}
+
+/* Placeholder legível no tema claro */
+html[data-theme="claro"] ::placeholder {
+  color: #64748b;
+}
+
+/* Textos claros genéricos sobre superfícies neutras passam para azul-marinho institucional */
+html[data-theme="claro"] .text-white {
+  color: #0f2537;
+}
+
+html[data-theme="claro"] .hover\:text-white:hover {
+  color: #0f2537;
+}
+
+/* Preservar texto branco em botões, selos, avatares e faixas de cor sólida */
+html[data-theme="claro"] :is(
+  .bg-sky-500,
+  .bg-sky-600,
+  .bg-sky-700,
+  .bg-sky-800,
+  .bg-sky-900,
+  .bg-emerald-500,
+  .bg-emerald-600,
+  .bg-emerald-700,
+  .bg-emerald-800,
+  .bg-emerald-900,
+  .bg-amber-600,
+  .bg-amber-700,
+  .bg-rose-500,
+  .bg-rose-600,
+  .bg-rose-700,
+  .bg-rose-800,
+  .bg-gradient-to-r,
+  .bg-gradient-to-br:not([class*="from-sky-950"])
+).text-white,
+html[data-theme="claro"] :is(
+  .bg-sky-500,
+  .bg-sky-600,
+  .bg-sky-700,
+  .bg-sky-800,
+  .bg-sky-900,
+  .bg-emerald-500,
+  .bg-emerald-600,
+  .bg-emerald-700,
+  .bg-emerald-800,
+  .bg-emerald-900,
+  .bg-amber-600,
+  .bg-amber-700,
+  .bg-rose-500,
+  .bg-rose-600,
+  .bg-rose-700,
+  .bg-rose-800,
+  .bg-gradient-to-r,
+  .bg-gradient-to-br:not([class*="from-sky-950"])
+) .text-white,
+html[data-theme="claro"] :is(
+  .hover\:bg-sky-500:hover,
+  .hover\:bg-sky-600:hover,
+  .hover\:bg-emerald-500:hover,
+  .hover\:bg-emerald-600:hover,
+  .hover\:bg-rose-500:hover,
+  .hover\:bg-rose-600:hover,
+  .hover\:bg-amber-600:hover
+).hover\:text-white:hover,
+html[data-theme="claro"] :is(
+  .hover\:bg-sky-500:hover,
+  .hover\:bg-sky-600:hover,
+  .hover\:bg-emerald-500:hover,
+  .hover\:bg-emerald-600:hover,
+  .hover\:bg-rose-500:hover,
+  .hover\:bg-rose-600:hover,
+  .hover\:bg-amber-600:hover
+).text-white {
+  color: #ffffff !important;
+}
+
+/* Preservar botão âmbar com texto escuro de alto contraste */
+html[data-theme="claro"] .bg-amber-500.text-slate-950,
+html[data-theme="claro"] .bg-amber-500 .text-slate-950 {
+  color: #1e1606 !important;
+}
+
+/* Preservar bolinha branca do switch/toggle */
+html[data-theme="claro"] .bg-white.rounded-full {
+  background-color: #ffffff !important;
+}
+
+/* Botões sutis dentro de alertas/toasts no tema claro */
+html[data-theme="claro"] .bg-white\/10 {
+  background-color: rgba(15, 37, 55, 0.07);
+  border-color: rgba(15, 37, 55, 0.14);
+}
+html[data-theme="claro"] .hover\:bg-white\/20:hover {
+  background-color: rgba(15, 37, 55, 0.12);
+}
+
+/* Fundos translúcidos escuros (*-950) viram superfícies pastéis suaves no tema claro */
+html[data-theme="claro"] [class*="bg-sky-950"] {
+  background-color: #e8f4fc !important;
+  border-color: rgba(18, 97, 150, 0.25);
+}
+html[data-theme="claro"] [class*="bg-emerald-950"] {
+  background-color: #e8f8f0 !important;
+  border-color: rgba(5, 150, 105, 0.25);
+}
+html[data-theme="claro"] [class*="bg-amber-950"] {
+  background-color: #fef6e4 !important;
+  border-color: rgba(217, 119, 6, 0.28);
+}
+html[data-theme="claro"] [class*="bg-rose-950"] {
+  background-color: #fdecef !important;
+  border-color: rgba(225, 29, 72, 0.25);
+}
+
+/* Gradiente suave do card de instalação PWA no tema claro */
+html[data-theme="claro"] .bg-gradient-to-br[class*="from-sky-950"] {
+  background-image: linear-gradient(to bottom right, #e8f4fc, #f8fafc) !important;
+}
+
+/* Aprofundar cores de texto de destaque/status para ótimo contraste no fundo claro */
+html[data-theme="claro"] :is(.text-sky-200, .text-sky-300, .text-sky-400) {
+  color: #126196;
+}
+html[data-theme="claro"] :is(.text-emerald-200, .text-emerald-300, .text-emerald-400) {
+  color: #047857;
+}
+html[data-theme="claro"] :is(.text-amber-200, .text-amber-300, .text-amber-400) {
+  color: #b45309;
+}
+html[data-theme="claro"] :is(.text-rose-200, .text-rose-300, .text-rose-400) {
+  color: #be123c;
+}
+
+/* Hover colorido legível no tema claro */
+html[data-theme="claro"] .hover\:text-sky-300:hover {
+  color: #0c4a6e;
+}
+html[data-theme="claro"] .hover\:text-emerald-300:hover {
+  color: #065f46;
+}
+html[data-theme="claro"] .hover\:text-amber-300:hover {
+  color: #92400e;
+}
+html[data-theme="claro"] :is(.hover\:text-rose-200:hover, .hover\:text-rose-300:hover, .hover\:text-rose-400:hover) {
+  color: #9f1239;
+}
+
+/* Scrim escuro elegante para modais e menu lateral mobile no tema claro */
+html[data-theme="claro"] .fixed.inset-0[class*="bg-slate-950/"],
+html[data-theme="claro"] .fixed.inset-0[class*="bg-black/"] {
+  background-color: rgba(10, 28, 46, 0.5) !important;
+}
+
+/* Sombras mais leves e naturais em cards brancos */
+html[data-theme="claro"] .shadow-2xl {
+  --tw-shadow: 0 18px 40px -12px rgba(10, 28, 46, 0.14);
+}
+html[data-theme="claro"] .shadow-xl {
+  --tw-shadow: 0 12px 26px -10px rgba(10, 28, 46, 0.1);
+}
+
+/* Moldura da logo oficial ainda mais integrada no tema claro */
+html[data-theme="claro"] .border-white\/60 {
+  border-color: rgba(18, 97, 150, 0.14);
+}
+
+/* Preservar folha imprimível (sempre branca com tinta escura) */
+html[data-theme="claro"] .bg-white.text-black {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+}
+html[data-theme="claro"] .bg-white.text-black .text-sky-950 {
+  color: #0a2234 !important;
+}
+html[data-theme="claro"] .bg-white.text-black .text-emerald-950 {
+  color: #022c22 !important;
+}
+html[data-theme="claro"] .bg-white.text-black .text-amber-950 {
+  color: #451a03 !important;
+}
+

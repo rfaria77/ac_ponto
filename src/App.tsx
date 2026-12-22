@@ -90,6 +90,7 @@ import jsPDF from "jspdf";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from "recharts";
 import { Logo } from "./components/Logo";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { BotaoTema, TemaApp } from "./components/BotaoTema";
 import { PWAInstallModal } from "./components/PWAInstallModal";
 import { PainelNotificacoesTurno } from "./components/PainelNotificacoesTurno";
 import { PainelFolhaVisual } from "./components/PainelFolhaVisual";
@@ -606,6 +607,27 @@ export function obterMesAnoAtual(): string {
 }
 
 export default function App() {
+  const [tema, setTema] = useState<TemaApp>(() => {
+    try {
+      const salvo = localStorage.getItem("ac_tema_preferido");
+      return salvo === "claro" ? "claro" : "escuro";
+    } catch {
+      return "escuro";
+    }
+  });
+  const alternarTema = () => setTema((prev) => (prev === "escuro" ? "claro" : "escuro"));
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", tema);
+    try {
+      localStorage.setItem("ac_tema_preferido", tema);
+    } catch {}
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute("content", tema === "claro" ? "#f1f5f9" : "#0a1c2e");
+    }
+  }, [tema]);
+
   const [userRole, setUserRole] = useState<"escolha" | "admin" | "funcionario">("escolha");
   const [adminSenhaInput, setAdminSenhaInput] = useState<string>("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -4827,6 +4849,11 @@ export default function App() {
         <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-sky-500/10 rounded-full blur-[120px] pointer-events-none"></div>
         <div className="absolute bottom-10 right-10 w-96 h-96 bg-emerald-500/10 rounded-full blur-[100px] pointer-events-none"></div>
 
+        {/* Alternador de tema no topo direito */}
+        <div className="absolute top-4 right-4 z-20">
+          <BotaoTema tema={tema} onAlternar={alternarTema} variant="pill" />
+        </div>
+
         <div className="max-w-4xl w-full mx-auto space-y-8 relative z-10">
           <div className="text-center space-y-3">
             <div className="inline-flex items-center justify-center mb-2">
@@ -5456,6 +5483,7 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <BotaoTema tema={tema} onAlternar={alternarTema} variant="icon" />
             <button
               onClick={() => setSidebarAbertaMobile(!sidebarAbertaMobile)}
               className="px-3 py-1.5 rounded-xl bg-sky-600 text-white flex items-center gap-1.5 text-xs font-bold shadow-md shadow-sky-600/30"
@@ -5577,6 +5605,7 @@ export default function App() {
               </div>
 
               <div className="pt-4 border-t border-slate-800 space-y-2">
+                <BotaoTema tema={tema} onAlternar={alternarTema} variant="sidebar" />
                 <button
                   onClick={() => {
                     handleAbrirNovoColaborador();
@@ -5685,6 +5714,7 @@ export default function App() {
           </div>
 
           <div className="pt-4 border-t border-slate-800/80 space-y-2">
+            <BotaoTema tema={tema} onAlternar={alternarTema} variant="sidebar" />
             <button
               onClick={() => {
                 handleAbrirNovoColaborador();
@@ -5722,6 +5752,7 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <BotaoTema tema={tema} onAlternar={alternarTema} variant="icon" />
               <button
                 type="button"
                 onClick={async () => {
@@ -5938,21 +5969,21 @@ export default function App() {
                     ) : (
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={dadosFluxo} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                          <XAxis dataKey="hora" stroke="#64748b" fontSize={11} tickLine={false} />
-                          <YAxis stroke="#64748b" fontSize={11} tickLine={false} allowDecimals={false} />
+                          <CartesianGrid strokeDasharray="3 3" stroke={tema === "claro" ? "#e2e8f0" : "#142d45"} />
+                          <XAxis dataKey="hora" stroke={tema === "claro" ? "#64748b" : "#7b98b5"} fontSize={11} tickLine={false} />
+                          <YAxis stroke={tema === "claro" ? "#64748b" : "#7b98b5"} fontSize={11} tickLine={false} allowDecimals={false} />
                           <Tooltip
                             contentStyle={{
-                              backgroundColor: "#090d16",
-                              borderColor: "#334155",
+                              backgroundColor: tema === "claro" ? "#ffffff" : "#0a1c2e",
+                              borderColor: tema === "claro" ? "#cbd5e1" : "#1f4161",
                               borderRadius: "12px",
-                              color: "#f8fafc",
+                              color: tema === "claro" ? "#0f2537" : "#eff5fa",
                               fontSize: "12px",
-                              boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.5)",
+                              boxShadow: tema === "claro" ? "0 10px 25px -5px rgba(10, 28, 46, 0.12)" : "0 10px 25px -5px rgba(0, 0, 0, 0.5)",
                             }}
                           />
-                          <Bar dataKey="Em Turno" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
-                          <Bar dataKey="Em Almoço" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="Em Turno" fill={tema === "claro" ? "#1978b4" : "#4bbdf0"} radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="Em Almoço" fill={tema === "claro" ? "#d97706" : "#f59e0b"} radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     )}
