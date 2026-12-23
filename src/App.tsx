@@ -543,16 +543,18 @@ export interface SolicitacaoAjuste {
   colaboradorId: string;
   colaboradorNome: string;
   colaboradorCargo: string;
-  tipo: "Atestado Médico" | "Atestado Parcial" | "Esquecimento de Ponto" | "Serviço Externo / Outros" | "Férias";
+  tipo: "Atestado Médico" | "Atestado Parcial" | "Abono de Dia" | "Abono de Horas" | "Esquecimento de Ponto" | "Serviço Externo / Outros" | "Férias";
   tipoAtestado?: "integral" | "parcial";
   dataOcorrencia: string;
   dataFim?: string;
   horarioSugerido?: string;
   campoBatida?: "entrada1" | "saida1" | "entrada2" | "saida2";
   descricaoJustificativa: string;
+  motivoAbono?: string;
+  minutosAbono?: number;
   comprovanteFotoBase64?: string;
   diasAfastamento?: number;
-  status: "Pendente" | "Aprovado" | "Recusado" | "Substituído";
+  status: "Pendente" | "Aprovado" | "Abonado" | "Recusado" | "Substituído";
   motivoRecusa?: string;
   dataSolicitacao: string;
   dataAprovacao?: string;
@@ -1247,6 +1249,8 @@ export default function App() {
         prevObsLower !== "dsr" &&
         !prevObsLower.includes("atestado") &&
         !prevObsLower.includes("médico") &&
+        !prevObsLower.includes("abono") &&
+        !prevObsLower.includes("abonado") &&
         !prevObsLower.includes("férias") &&
         !prevObsLower.includes("ferias");
 
@@ -1287,6 +1291,8 @@ export default function App() {
     if (
       JSON.stringify(novoFechamento.dias) !== JSON.stringify(fechamentoAtual.dias) ||
       novoFechamento.diasAtestado !== fechamentoAtual.diasAtestado ||
+      novoFechamento.diasAbonados !== fechamentoAtual.diasAbonados ||
+      novoFechamento.totalMinutosAbonados !== fechamentoAtual.totalMinutosAbonados ||
       novoFechamento.diasFerias !== fechamentoAtual.diasFerias ||
       novoFechamento.saldoAnteriorBancoMinutos !== fechamentoAtual.saldoAnteriorBancoMinutos ||
       novoFechamento.saldoAcumuladoFinalMinutos !== fechamentoAtual.saldoAcumuladoFinalMinutos ||
@@ -3838,7 +3844,8 @@ export default function App() {
       const alvoMs = parseDataParaUtcMs(dataStr);
       return alvoMs !== null && alvoMs >= intervaloFerias.inicioMs && alvoMs <= intervaloFerias.fimMs;
     }
-    if (!s.tipo?.toLowerCase().includes("atestado")) return false;
+    const tipoLower = (s.tipo || "").toLowerCase();
+    if (!tipoLower.includes("atestado") && !tipoLower.includes("abono")) return false;
     const dataNorm = normalizarDataParaDDMMYYYY(s.dataOcorrencia || "");
     if (dataNorm === dataStr) return true;
     const pAtest = dataNorm.split("/");
@@ -3847,7 +3854,7 @@ export default function App() {
     if (pAtest[1] !== pAlvo[1] || pAtest[2] !== pAlvo[2]) return false;
     const diaIni = parseInt(pAtest[0], 10);
     const diaAlvo = parseInt(pAlvo[0], 10);
-    const ehParcial = String(s.tipo || "").toLowerCase().includes("parcial") || s.tipoAtestado === "parcial";
+    const ehParcial = tipoLower.includes("parcial") || tipoLower.includes("hora") || s.tipoAtestado === "parcial";
     const qtdDias = ehParcial ? 1 : Number(s.diasAfastamento) || 1;
     return diaAlvo >= diaIni && diaAlvo < diaIni + qtdDias;
   };

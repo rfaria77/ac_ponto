@@ -8,9 +8,13 @@ export interface BatidaDia {
   saida2: string;   // "17:00"
   entrada3?: string; // Noite Entrada (ex: "22:00")
   saida3?: string;   // Noite Saída (ex: "05:00")
-  observacao?: string; // "Normal", "DSR", "Feriado", "Atestado", "Falta", etc.
+  observacao?: string; // "Normal", "DSR", "Feriado", "Atestado", "Falta", "Abono", etc.
   ehFeriado?: boolean;
   folgaCompensatoria?: boolean;
+  // Campos de abono (dia integral ou horas parciais com motivo visível na folha):
+  tipoAbono?: "integral" | "horas";
+  minutosAbono?: number;
+  motivoAbono?: string;
   // Campos calculados:
   minutosTrabalhados?: number;
   minutosJornadaNominal?: number;
@@ -125,6 +129,8 @@ export interface ResumoMensalFechamento {
   diasTrabalhados: number;
   diasFalta: number;
   diasAtestado: number;
+  diasAbonados?: number;
+  totalMinutosAbonados?: number;
   diasFerias: number;
   totalHorasTrabalhadasMinutos: number;
   totalHorasNominaisMinutos: number;
@@ -461,6 +467,8 @@ export function calcularFechamentoMensal(
   let diasTrabalhados = 0;
   let diasFalta = 0;
   let diasAtestado = 0;
+  let diasAbonados = 0;
+  let totalMinutosAbonados = 0;
   let diasFerias = 0;
   const [mesStrParse, anoStrParse] = (dadosGerais.mesAno || "").split("/");
   const mesNumero = parseInt(mesStrParse, 10) || (new Date().getMonth() + 1);
@@ -548,7 +556,23 @@ export function calcularFechamentoMensal(
 
     const obsLower = (d.observacao || "").toLowerCase();
     const ehFerias = obsLower.includes("férias") || obsLower.includes("ferias");
-    const ehAtestado = !ehFerias && (obsLower.includes("atestado") || obsLower.includes("médico"));
+    const ehAtestadoLegado = !ehFerias && (obsLower.includes("atestado") || obsLower.includes("médico"));
+    const ehAtestadoParcialLegado = ehAtestadoLegado && obsLower.includes("parcial");
+    const ehAbonoHoras =
+      !ehFerias &&
+      (d.tipoAbono === "horas" ||
+        (d.minutosAbono || 0) > 0 ||
+        ehAtestadoParcialLegado ||
+        obsLower.includes("horas abonadas") ||
+        obsLower.includes("abono ("));
+    const ehAbonoIntegral =
+      !ehFerias &&
+      !ehAbonoHoras &&
+      (d.tipoAbono === "integral" ||
+        (ehAtestadoLegado && !ehAtestadoParcialLegado) ||
+        obsLower.includes("dia abonado") ||
+        obsLower.includes("abono:"));
+    const ehAtestado = ehAbonoIntegral || ehAbonoHoras;
     const ehFolgaOuDSR =
       obsLower.includes("folga") ||
       obsLower.includes("dsr") ||
@@ -579,17 +603,21 @@ export function calcularFechamentoMensal(
         d.diaSemana !== "Dom" &&
         !d.ehFeriado &&
         !ehFolgaOuDSR &&
-        !ehAtestado);
+        !ehAbonoIntegral &&
+        !ehAbonoHoras);
 
-    if (ehAtestado) diasAtestado++;
+    if (ehAbonoIntegral && ehAtestadoLegado) diasAtestado++;
+    if (ehAbonoIntegral && !ehAtestadoLegado) diasAbonados++;
+    if (ehAbonoHoras && ehAtestadoParcialLegado && !(d.minutosAbono || 0)) diasAtestado++;
+    if (ehAbonoHoras && (d.minutosAbono || 0) > 0) totalMinutosAbonados += d.minutosAbono || 0;
     if (ehFalta) diasFalta++;
     if (tempoTrabalhado > 0) diasTrabalhados++;
 
-    // 5. Determinar jornada nominal do dia (Feriados e dias futuros sem batidas completas têm jornada nominal = 0)
+    // 5. Determinar jornada nominal do dia (Feriados, férias, abono integral e dias futuros sem batidas têm jornada nominal = 0)
     // Considera a escala vigente na data específica do dia (suporta mudança de escala no meio do mês)
     let jornadaNominal = 0;
 
-    if (!d.ehFeriado && !ehAtestado && !(ehDiaFuturoOuHoje && tempoTrabalhado === 0 && !obsLower.includes("falta"))) {
+    if (!d.ehFeriado && !ehAbonoIntegral && !(ehAtestadoParcialLegado && !(d.minutosAbono || 0)) && !(ehDiaFuturoOuHoje && tempoTrabalhado === 0 && !obsLower.includes("falta"))) {
       if (cfgDia) {
         if (cfgDia.ativo) {
           const manha = calcularDuracaoMinutos(cfgDia.entrada, cfgDia.almocoSaida || cfgDia.saida);
@@ -662,8 +690,23 @@ export function calcularFechamentoMensal(
     }
     // CRITÉRIO: Segunda a Sexta (Dias Úteis Normais)
     else {
-      if (ehAtestado) {
-        // Atestado abonado: jornada cumprida sem débito nem crédito
+      if (ehAbonoIntegral || (ehAtestadoParcialLegado && !(d.minutosAbono || 0))) {
+        // Dia abonado integralmente (ou atestado parcial legado sem horas informadas): sem débito nem crédito
+      } else if (ehAbonoHoras && (d.minutosAbono || 0) > 0) {
+        // Horas abonadas específicas: compensam a jornada nominal até zerar o débito (sem gerar hora extra fictícia)
+        const minAb = d.minutosAbono || 0;
+        const tempoComAbono = Math.min(tempoTrabalhado + minAb, Math.max(tempoTrabalhado, jornadaNominal));
+        const saldoDia = tempoComAbono - jornadaNominal;
+
+        if (saldoDia > criterios.toleranciaMinutos) {
+          const maxBanco = criterios.limiteDiarioBancoMinutos;
+          const paraBanco = Math.min(saldoDia, maxBanco);
+          const excedenteAcima2h = Math.max(0, saldoDia - maxBanco);
+          bancoCredito += paraBanco;
+          he50 += excedenteAcima2h;
+        } else if (saldoDia < -criterios.toleranciaMinutos) {
+          bancoDebito += Math.abs(saldoDia);
+        }
       } else if (ehFalta) {
         // Falta integral: desconta a jornada do banco
         bancoDebito += jornadaNominal;
@@ -729,6 +772,8 @@ export function calcularFechamentoMensal(
     diasTrabalhados,
     diasFalta,
     diasAtestado,
+    diasAbonados,
+    totalMinutosAbonados,
     diasFerias,
     totalHorasTrabalhadasMinutos: totalTrabalhadas,
     totalHorasNominaisMinutos: totalNominais,
@@ -996,11 +1041,15 @@ export function sincronizarBatidasComDias(
   // 3. Ajustes Manuais do DP/Admin (sempre prevalecem sobre batidas e solicitações anteriores)
   compsColabMes.filter(ehManual).forEach(aplicarComprovante);
 
-  // 4. Atestados Médicos aprovados (integral ou parcial)
+  // 4. Atestados Médicos e Abonos de Dia/Horas aprovados (preserva motivo para exibir na folha)
   solicitacoes.forEach((atest) => {
     if (atest.colaboradorId !== colaboradorId) return;
     if (atest.status !== "Aprovado" && atest.status !== "Abonado") return;
-    if (!atest.dataOcorrencia || !atest.tipo?.includes("Atestado")) return;
+    const tipoStr = String(atest.tipo || "");
+    const tipoLower = tipoStr.toLowerCase();
+    const ehRegAtestado = tipoLower.includes("atestado");
+    const ehRegAbono = tipoLower.includes("abono");
+    if (!atest.dataOcorrencia || (!ehRegAtestado && !ehRegAbono)) return;
 
     const dataNorm = normalizarDataParaDDMMYYYY(atest.dataOcorrencia);
     const p = dataNorm.split("/");
@@ -1011,18 +1060,61 @@ export function sincronizarBatidasComDias(
 
     if (mesAtest !== mes || anoAtest !== ano) return;
 
-    const tipoLower = String(atest.tipo || "").toLowerCase();
-    const ehParcial = tipoLower.includes("parcial") || atest.tipoAtestado === "parcial";
+    const minsAbono = Math.max(0, Number(atest.minutosAbono) || 0);
+    const ehParcial =
+      tipoLower.includes("parcial") ||
+      tipoLower.includes("hora") ||
+      atest.tipoAtestado === "parcial" ||
+      minsAbono > 0;
 
-    const qtdDias = ehParcial ? 1 : Number(atest.diasAfastamento) || 1;
+    const motivoRaw = String(atest.motivoAbono || atest.cid || "").trim();
+    const descricaoFallback = String(atest.descricaoJustificativa || atest.descricao || "")
+      .replace(/^(Atestado Médico|Abono(?:\s+de\s+(?:Dia|Horas))?)\s*:\s*/i, "")
+      .trim();
+    const motivoLimpo = motivoRaw || (
+      descricaoFallback &&
+      !descricaoFallback.toLowerCase().includes("lançado na folha visual") &&
+      !descricaoFallback.toLowerCase().includes("lançado no espelho")
+        ? descricaoFallback
+        : ""
+    );
+
+    const qtdDias = ehParcial ? 1 : Math.max(1, Number(atest.diasAfastamento) || 1);
     for (let i = 0; i < qtdDias; i++) {
       const diaAlvo = diaIni + i;
       const idx = novosDias.findIndex((d) => d.dia === diaAlvo);
       if (idx !== -1) {
         if (ehParcial) {
-          novosDias[idx].observacao = "Atestado Parcial / Consulta (Abonado)";
+          novosDias[idx].tipoAbono = "horas";
+          if (minsAbono > 0) {
+            novosDias[idx].minutosAbono = (novosDias[idx].minutosAbono || 0) + minsAbono;
+          }
+          if (motivoLimpo) {
+            novosDias[idx].motivoAbono = novosDias[idx].motivoAbono
+              ? `${novosDias[idx].motivoAbono}; ${motivoLimpo}`
+              : motivoLimpo;
+          }
+          const minsTotaisDia = novosDias[idx].minutosAbono || minsAbono;
+          const prefixo = ehRegAbono
+            ? minsTotaisDia > 0
+              ? `Abono (${minutosParaHora(minsTotaisDia)})`
+              : "Horas Abonadas"
+            : minsTotaisDia > 0
+            ? `Atestado Parcial (${minutosParaHora(minsTotaisDia)})`
+            : "Atestado Parcial / Consulta (Abonado)";
+          novosDias[idx].observacao = novosDias[idx].motivoAbono
+            ? `${prefixo}: ${novosDias[idx].motivoAbono}`
+            : prefixo;
         } else {
-          novosDias[idx].observacao = "Atestado Médico (Dia Integral Abonado)";
+          novosDias[idx].tipoAbono = "integral";
+          novosDias[idx].motivoAbono = motivoLimpo || undefined;
+          novosDias[idx].observacao = ehRegAbono
+            ? motivoLimpo
+              ? `Abono: ${motivoLimpo}`
+              : "Dia Abonado"
+            : motivoLimpo
+            ? `Atestado Médico: ${motivoLimpo}`
+            : "Atestado Médico (Dia Integral Abonado)";
           novosDias[idx].entrada1 = "";
           novosDias[idx].saida1 = "";
           novosDias[idx].entrada2 = "";

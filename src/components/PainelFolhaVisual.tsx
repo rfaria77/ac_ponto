@@ -23,6 +23,7 @@ import {
   FileCheck2,
   Palmtree,
   CalendarClock,
+  CalendarCheck,
 } from "lucide-react";
 import {
   BatidaDia,
@@ -154,6 +155,29 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
   const [atestadoQtdDias, setAtestadoQtdDias] = useState<number>(1);
   const [atestadoTipo, setAtestadoTipo] = useState<string>("integral");
   const [atestadoCidMotivo, setAtestadoCidMotivo] = useState<string>("");
+
+  // Estados para Abono de Dias ou Horas com Motivo (aparece na folha e PDF)
+  const [modalAbonoAberta, setModalAbonoAberta] = useState<boolean>(false);
+  const [abonoModo, setAbonoModo] = useState<"dias" | "horas">("dias");
+  const [abonoDataInicio, setAbonoDataInicio] = useState<string>(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  });
+  const [abonoQtdDias, setAbonoQtdDias] = useState<number>(1);
+  const [abonoHorasStr, setAbonoHorasStr] = useState<string>("02:00");
+  const [abonoMotivo, setAbonoMotivo] = useState<string>("");
+  const [diaAbonoMotivoRapido, setDiaAbonoMotivoRapido] = useState<string>("");
+  const [diaAbonoHorasRapido, setDiaAbonoHorasRapido] = useState<string>("02:00");
+
+  const MOTIVOS_ABONO_SUGERIDOS = [
+    "Consulta / Declaração médica",
+    "Doação de sangue",
+    "Dispensa autorizada",
+    "Serviço externo",
+    "Falecimento / Luto",
+    "Casamento",
+    "Compensação interna",
+  ];
 
 
 
@@ -508,6 +532,172 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
     setAtestadoCidMotivo("");
   };
 
+  // Converter string "HH:MM" (ex: "02:30") em minutos válidos
+  const parseDuracaoHorasAbono = (valor: string): number => {
+    const limpo = String(valor || "").trim();
+    if (!limpo) return 0;
+    if (limpo.includes(":")) {
+      const [hStr, mStr] = limpo.split(":");
+      const h = Math.max(0, parseInt(hStr, 10) || 0);
+      const m = Math.max(0, Math.min(59, parseInt(mStr, 10) || 0));
+      return h * 60 + m;
+    }
+    const num = parseFloat(limpo.replace(",", "."));
+    return Number.isFinite(num) && num > 0 ? Math.round(num * 60) : 0;
+  };
+
+  // Salvar novo Abono (Dias Integrais ou Horas Específicas) com Motivo obrigatório
+  const handleSalvarNovoAbono = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!colaboradorAtual) return;
+
+    const motivoLimpo = abonoMotivo.trim();
+    if (!motivoLimpo) {
+      if (onShowToast) {
+        onShowToast("erro", "Motivo obrigatório", "Informe o motivo do abono para que apareça na folha.");
+      }
+      return;
+    }
+
+    const ehHoras = abonoModo === "horas";
+    const minsAbono = ehHoras ? parseDuracaoHorasAbono(abonoHorasStr) : 0;
+    if (ehHoras && minsAbono <= 0) {
+      if (onShowToast) {
+        onShowToast("erro", "Horas inválidas", "Informe uma duração válida no formato HH:MM (ex: 02:00).");
+      }
+      return;
+    }
+
+    const idAbono = `SOLIC_ABONO_${Date.now()}`;
+    const diasQtd = ehHoras ? 1 : Math.max(1, parseInt(String(abonoQtdDias), 10) || 1);
+
+    const novoAbono = {
+      id: idAbono,
+      colaboradorId: colaboradorAtual.id,
+      colaboradorNome: colaboradorAtual.nome,
+      colaboradorCargo: colaboradorAtual.cargo,
+      tipo: ehHoras ? ("Abono de Horas" as const) : ("Abono de Dia" as const),
+      tipoAtestado: ehHoras ? ("parcial" as const) : ("integral" as const),
+      dataOcorrencia: abonoDataInicio,
+      diasAfastamento: diasQtd,
+      minutosAbono: ehHoras ? minsAbono : undefined,
+      motivoAbono: motivoLimpo,
+      descricao: ehHoras
+        ? `Abono (${minutosParaHora(minsAbono)}): ${motivoLimpo}`
+        : `Abono: ${motivoLimpo}`,
+      descricaoJustificativa: motivoLimpo,
+      status: "Abonado" as const,
+      dataSolicitacao: new Date().toLocaleDateString("pt-BR"),
+    };
+
+    try {
+      await setDoc(doc(db, "solicitacoes_ajustes", idAbono), cleanForFirestore(novoAbono));
+    } catch (err) {
+      console.warn("Erro ao salvar abono no Firestore:", err);
+    }
+
+    try {
+      await fetch("/api/solicitacoes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(novoAbono),
+      });
+    } catch {}
+
+    setModalAbonoAberta(false);
+    setAbonoMotivo("");
+    setAbonoQtdDias(1);
+
+    if (onShowToast) {
+      onShowToast(
+        "sucesso",
+        ehHoras ? "Horas Abonadas" : "Dia(s) Abonado(s)",
+        ehHoras
+          ? `${minutosParaHora(minsAbono)} abonadas — ${motivoLimpo}`
+          : `${diasQtd} ${diasQtd === 1 ? "dia abonado" : "dias abonados"} — ${motivoLimpo}`,
+        {
+          rotulo: "Desfazer",
+          onClick: async () => {
+            await deleteDoc(doc(db, "solicitacoes_ajustes", idAbono)).catch(() => {});
+          },
+        }
+      );
+    }
+  };
+
+  // Aplicar abono rápido direto do modal de edição do dia
+  const handleAbonoRapidoDia = async (modo: "dias" | "horas") => {
+    if (!diaEditando || !colaboradorAtual) return;
+    const motivoLimpo = diaAbonoMotivoRapido.trim();
+    if (!motivoLimpo) {
+      if (onShowToast) {
+        onShowToast("erro", "Motivo obrigatório", "Digite o motivo do abono antes de aplicar.");
+      }
+      return;
+    }
+
+    const ehHoras = modo === "horas";
+    const minsAbono = ehHoras ? parseDuracaoHorasAbono(diaAbonoHorasRapido) : 0;
+    if (ehHoras && minsAbono <= 0) {
+      if (onShowToast) {
+        onShowToast("erro", "Horas inválidas", "Informe uma duração válida no formato HH:MM (ex: 02:00).");
+      }
+      return;
+    }
+
+    const dataStr = `${String(diaEditando.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
+    const idAbono = `SOLIC_ABONO_${diaEditando.dia}_${colaboradorAtual.id}_${Date.now()}`;
+    const novoAbono = {
+      id: idAbono,
+      colaboradorId: colaboradorAtual.id,
+      colaboradorNome: colaboradorAtual.nome,
+      colaboradorCargo: colaboradorAtual.cargo,
+      tipo: ehHoras ? ("Abono de Horas" as const) : ("Abono de Dia" as const),
+      tipoAtestado: ehHoras ? ("parcial" as const) : ("integral" as const),
+      dataOcorrencia: dataStr,
+      diasAfastamento: 1,
+      minutosAbono: ehHoras ? minsAbono : undefined,
+      motivoAbono: motivoLimpo,
+      descricao: ehHoras
+        ? `Abono (${minutosParaHora(minsAbono)}): ${motivoLimpo}`
+        : `Abono: ${motivoLimpo}`,
+      descricaoJustificativa: motivoLimpo,
+      status: "Abonado" as const,
+      dataSolicitacao: new Date().toLocaleDateString("pt-BR"),
+    };
+
+    try {
+      await setDoc(doc(db, "solicitacoes_ajustes", idAbono), cleanForFirestore(novoAbono));
+    } catch {}
+    try {
+      await fetch("/api/solicitacoes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(novoAbono),
+      });
+    } catch {}
+
+    setDiaAbonoMotivoRapido("");
+    setModalEdicaoAberta(false);
+    setDiaEditando(null);
+
+    if (onShowToast) {
+      onShowToast(
+        "sucesso",
+        ehHoras ? "Horas Abonadas" : "Dia Abonado",
+        ehHoras
+          ? `Dia ${dataStr}: ${minutosParaHora(minsAbono)} abonadas (${motivoLimpo}).`
+          : `Dia ${dataStr} abonado integralmente (${motivoLimpo}).`,
+        {
+          rotulo: "Desfazer",
+          onClick: async () => {
+            await deleteDoc(doc(db, "solicitacoes_ajustes", idAbono)).catch(() => {});
+          },
+        }
+      );
+    }
+  };
+
   // Alternar rapidamente status de atestado direto na edição do dia
   const handleToggleAtestadoDia = (tipoAtestado: "dia" | "parcial" | "nenhum") => {
     if (!diaEditando || !colaboradorAtual) return;
@@ -597,15 +787,24 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
         });
       }
     } else {
-      // Remover atestado deste dia: Deleta da coleção de solicitações
+      // Remover atestado ou abono deste dia: Deleta da coleção de solicitações
       const dataStr = `${String(diaEditando.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
-      
-      // Filtra solicitações que coincidem com este dia para deletar
-      const aDeletar = solicitacoes.filter(s => 
-        s.colaboradorId === colaboradorAtual.id && 
-        s.dataOcorrencia === dataStr && 
-        s.tipo?.includes("Atestado")
-      );
+
+      const aDeletar = solicitacoes.filter((s) => {
+        if (s.colaboradorId !== colaboradorAtual.id) return false;
+        const tipoLower = String(s.tipo || "").toLowerCase();
+        if (!tipoLower.includes("atestado") && !tipoLower.includes("abono")) return false;
+        const dataNorm = normalizarDataParaDDMMYYYY(s.dataOcorrencia || "");
+        if (dataNorm === dataStr) return true;
+        const p = dataNorm.split("/");
+        if (p.length !== 3) return false;
+        const diaIni = parseInt(p[0], 10);
+        const mesS = parseInt(p[1], 10);
+        const anoS = parseInt(p[2], 10);
+        if (mesS !== mes || anoS !== ano) return false;
+        const qtd = tipoLower.includes("parcial") || tipoLower.includes("hora") || s.tipoAtestado === "parcial" ? 1 : Math.max(1, Number(s.diasAfastamento) || 1);
+        return diaEditando.dia >= diaIni && diaEditando.dia < diaIni + qtd;
+      });
 
       for (const s of aDeletar) {
         deleteDoc(doc(db, "solicitacoes_ajustes", s.id)).catch(console.warn);
@@ -631,8 +830,24 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
   const calcularValoresLinha = (d: BatidaDia) => {
     const obs = (d.observacao || "").toLowerCase();
     const ehFerias = obs.includes("férias") || obs.includes("ferias");
-    const ehAtestado = !ehFerias && (obs.includes("atestado") || obs.includes("médico") || obs.includes("abonado"));
-    const ehAtestadoParcial = ehAtestado && obs.includes("parcial");
+    const ehAtestadoLegado = !ehFerias && (obs.includes("atestado") || obs.includes("médico"));
+    const ehAbonoHoras =
+      !ehFerias &&
+      (d.tipoAbono === "horas" ||
+        (d.minutosAbono || 0) > 0 ||
+        (ehAtestadoLegado && obs.includes("parcial")) ||
+        obs.includes("horas abonadas") ||
+        obs.includes("abono ("));
+    const ehAbonoIntegral =
+      !ehFerias &&
+      !ehAbonoHoras &&
+      (d.tipoAbono === "integral" ||
+        ehAtestadoLegado ||
+        obs.includes("dia abonado") ||
+        obs.includes("abono:"));
+    const ehAtestado = ehAbonoIntegral || ehAbonoHoras;
+    const ehAtestadoParcial = ehAbonoHoras;
+    const ehAbonoPuro = !ehAtestadoLegado && (Boolean(d.tipoAbono) || obs.includes("abono") || obs.includes("abonad"));
 
     if (ehFerias) {
       return {
@@ -642,6 +857,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
         ehFerias: true,
         ehAtestado: false,
         ehAtestadoParcial: false,
+        ehAbonoPuro: false,
         ehFalta: false,
         tagsCriterios: [] as { texto: string; cor: "bh" | "he50" | "he100" | "deb" | "not" }[],
         resumoCompacto: "Férias Programadas (Não computado)",
@@ -679,13 +895,20 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
     if (noturno > 0) tagsCriterios.push({ texto: `Not ${minutosParaHora(noturno)}`, cor: "not" });
 
     if (ehAtestado) {
+      const extrasTexto =
+        extrasPositivasMin > 0
+          ? `+${minutosParaHora(extrasPositivasMin)}`
+          : bhDeb > 0
+          ? `-${minutosParaHora(bhDeb)}`
+          : "00:00";
       return {
         totalStr: ehAtestadoParcial && totalMin > 0 ? minutosParaHora(totalMin) : "Abonado",
-        extrasStr: extrasPositivasMin > 0 ? `+${minutosParaHora(extrasPositivasMin)}` : "00:00",
-        extrasNegativo: false,
+        extrasStr: extrasTexto,
+        extrasNegativo: extrasPositivasMin === 0 && bhDeb > 0,
         ehFerias: false,
         ehAtestado: true,
         ehAtestadoParcial,
+        ehAbonoPuro,
         ehFalta: false,
         tagsCriterios,
         resumoCompacto: tagsCriterios.map((t) => t.texto).join(" | "),
@@ -712,6 +935,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       ehFerias: false,
       ehAtestado: false,
       ehAtestadoParcial: false,
+      ehAbonoPuro: false,
       ehFalta,
       tagsCriterios,
       resumoCompacto: tagsCriterios.map((t) => t.texto).join(" | "),
@@ -810,7 +1034,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
         y = 15;
       }
 
-      const { totalStr, extrasStr, extrasNegativo, ehFerias, ehAtestado, resumoCompacto } = calcularValoresLinha(d);
+      const { totalStr, extrasStr, extrasNegativo, ehFerias, ehAtestado, ehAtestadoParcial, ehAbonoPuro, resumoCompacto } = calcularValoresLinha(d);
       const dataStr = `${String(d.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
 
       docPdf.setFont("helvetica", "normal");
@@ -823,10 +1047,15 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
         docPdf.setTextColor(2, 132, 199);
         docPdf.text("Férias Programadas — Não Computado na Folha", 86, y + 4, { align: "center" });
         docPdf.setTextColor(0, 0, 0);
-      } else if (ehAtestado && !d.entrada1 && !d.saida1 && !d.entrada2 && !d.saida2) {
+      } else if (ehAtestado && !ehAtestadoParcial && !d.entrada1 && !d.saida1 && !d.entrada2 && !d.saida2) {
         docPdf.setFont("helvetica", "bold");
         docPdf.setTextColor(5, 150, 105);
-        docPdf.text("Atestado Médico - Dia Abonado Integralmente", 86, y + 4, { align: "center" });
+        const labelIntegral = d.motivoAbono
+          ? `${ehAbonoPuro ? "Abonado" : "Atestado"}: ${d.motivoAbono}`
+          : ehAbonoPuro
+          ? "Dia Abonado Integralmente"
+          : "Atestado Médico - Dia Abonado Integralmente";
+        docPdf.text(labelIntegral.slice(0, 58), 86, y + 4, { align: "center" });
         docPdf.setTextColor(0, 0, 0);
       } else {
         docPdf.text(d.entrada1 || "-", 42, y + 4, { align: "center" });
@@ -852,10 +1081,24 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
       docPdf.text(extrasPdfTexto, 174.5, y + 4, { align: "center" });
       docPdf.setTextColor(0, 0, 0);
 
-      docPdf.setDrawColor(200, 200, 200);
-      docPdf.line(14, y + 5.5, 196, y + 5.5);
-
-      y += 6;
+      // Se houver abono parcial (horas) com motivo, imprime linha explicativa logo abaixo
+      if (ehAtestadoParcial && (d.motivoAbono || (d.minutosAbono || 0) > 0)) {
+        y += 5;
+        docPdf.setFont("helvetica", "italic");
+        docPdf.setFontSize(6.8);
+        docPdf.setTextColor(4, 120, 87);
+        const durTxt = (d.minutosAbono || 0) > 0 ? `${minutosParaHora(d.minutosAbono || 0)}` : "parcial";
+        const linhaMotivo = `Abono (${durTxt})${d.motivoAbono ? ` — Motivo: ${d.motivoAbono}` : ""}`;
+        docPdf.text(linhaMotivo.slice(0, 105), 36, y + 3.2);
+        docPdf.setTextColor(0, 0, 0);
+        docPdf.setDrawColor(200, 200, 200);
+        docPdf.line(14, y + 4.5, 196, y + 4.5);
+        y += 5;
+      } else {
+        docPdf.setDrawColor(200, 200, 200);
+        docPdf.line(14, y + 5.5, 196, y + 5.5);
+        y += 6;
+      }
     });
 
     docPdf.save(`Folha_Ponto_${colaboradorAtual?.nome?.replace(/\s+/g, "_")}_${mes}_${ano}.pdf`);
@@ -953,6 +1196,23 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
 
           {userRole !== "funcionario" && (
             <>
+              {/* Botão Abonar Dias ou Horas com Motivo */}
+              <button
+                type="button"
+                onClick={() => {
+                  const padMes = String(mes).padStart(2, "0");
+                  const hoje = new Date();
+                  const diaPadrao = hoje.getFullYear() === ano && hoje.getMonth() + 1 === mes ? String(hoje.getDate()).padStart(2, "0") : "01";
+                  setAbonoDataInicio(`${ano}-${padMes}-${diaPadrao}`);
+                  setModalAbonoAberta(true);
+                }}
+                className="px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                title="Abonar dias inteiros ou horas específicas informando o motivo para aparecer na folha"
+              >
+                <CalendarCheck className="w-3.5 h-3.5" />
+                <span>+ Abonar</span>
+              </button>
+
               {/* Botão Lançar Atestado Médico */}
               <button
                 type="button"
@@ -1103,6 +1363,20 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                   </span>
                 </span>
               )}
+              {((resumoMes.diasAbonados || 0) > 0 || (resumoMes.totalMinutosAbonados || 0) > 0) && (
+                <span>
+                  <strong>Abonos:</strong>{" "}
+                  <span className="text-emerald-800 font-bold">
+                    {(resumoMes.diasAbonados || 0) > 0
+                      ? `${resumoMes.diasAbonados} ${resumoMes.diasAbonados === 1 ? "dia" : "dias"}`
+                      : ""}
+                    {(resumoMes.diasAbonados || 0) > 0 && (resumoMes.totalMinutosAbonados || 0) > 0 ? " + " : ""}
+                    {(resumoMes.totalMinutosAbonados || 0) > 0
+                      ? `${minutosParaHora(resumoMes.totalMinutosAbonados || 0)}h`
+                      : ""}
+                  </span>
+                </span>
+              )}
               {escalasAtivasNoMes.length > 1 && (
                 <span className="px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 font-bold">
                   Escalas no mês:{" "}
@@ -1217,6 +1491,7 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                     ehFerias,
                     ehAtestado,
                     ehAtestadoParcial,
+                    ehAbonoPuro,
                     ehFalta,
                     tagsCriterios,
                     resumoCompacto,
@@ -1224,7 +1499,9 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                   const ehAtestadoComBatidas =
                     ehAtestado &&
                     ehAtestadoParcial &&
-                    Boolean(d.entrada1 || d.saida1 || d.entrada2 || d.saida2 || d.entrada3 || d.saida3);
+                    Boolean(d.entrada1 || d.saida1 || d.entrada2 || d.saida2 || d.entrada3 || d.saida3 || d.motivoAbono || (d.minutosAbono || 0) > 0);
+                  const mostrarNotaAbonoHoras =
+                    ehAtestadoParcial && Boolean(d.motivoAbono || (d.minutosAbono || 0) > 0);
                   const dataFormatada = `${String(d.dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
                   const ehHoje =
                     new Date().getDate() === d.dia &&
@@ -1237,8 +1514,8 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                   const celulaSaida2Atualizada = celulaAtualizada?.dia === d.dia && celulaAtualizada?.campo === "saida2";
 
                   return (
+                    <React.Fragment key={d.dia}>
                     <tr
-                      key={d.dia}
                       onClick={() => {
                         if (userRole === "funcionario") {
                           if (onShowToast) {
@@ -1308,9 +1585,17 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                           className="border-r-2 border-black py-1.5 px-3 bg-emerald-50 text-emerald-950 font-bold text-xs tracking-wide"
                         >
                           <div className="flex items-center justify-center gap-2">
-                            <HeartPulse className="w-4 h-4 text-emerald-600 inline" />
+                            {ehAbonoPuro ? (
+                              <CalendarCheck className="w-4 h-4 text-emerald-700 inline shrink-0" />
+                            ) : (
+                              <HeartPulse className="w-4 h-4 text-emerald-600 inline shrink-0" />
+                            )}
                             <span>
-                              🏥 {ehAtestadoParcial ? "Atestado Parcial / Consulta — Abonado (Sem Débito no Banco)" : "Atestado Médico — Dia Abonado Integralmente (Sem Débito no Banco)"}
+                              {ehAtestadoParcial
+                                ? `Horas Abonadas${(d.minutosAbono || 0) > 0 ? ` (${minutosParaHora(d.minutosAbono || 0)})` : ""}${d.motivoAbono ? ` — Motivo: ${d.motivoAbono}` : ""}`
+                                : ehAbonoPuro
+                                ? `Dia Abonado${d.motivoAbono ? ` — Motivo: ${d.motivoAbono}` : " Integralmente (Sem Débito no Banco)"}`
+                                : `Atestado Médico${d.motivoAbono ? ` — ${d.motivoAbono}` : " — Dia Abonado Integralmente (Sem Débito no Banco)"}`}
                             </span>
                           </div>
                         </td>
@@ -1378,7 +1663,12 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                       }`}>
                         <div className="leading-tight">
                           <div>{totalStr}</div>
-                          {ehAtestadoParcial && totalStr !== "Abonado" && (
+                          {ehAtestadoParcial && (d.minutosAbono || 0) > 0 && (
+                            <div className="text-[9px] font-sans font-bold text-emerald-800">
+                              +{minutosParaHora(d.minutosAbono || 0)} abono
+                            </div>
+                          )}
+                          {ehAtestadoParcial && !(d.minutosAbono || 0) && totalStr !== "Abonado" && (
                             <div className="text-[9px] font-sans font-bold text-emerald-800">
                               Atest. Parcial
                             </div>
@@ -1423,6 +1713,26 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                         </div>
                       </td>
                     </tr>
+                    {mostrarNotaAbonoHoras && ehAtestadoComBatidas && (
+                      <tr className="bg-emerald-50/90 text-emerald-950 text-[11px]">
+                        <td className="border-r-2 border-black py-0.5 px-2 text-center font-bold text-emerald-800">
+                          ↳ Abono
+                        </td>
+                        <td colSpan={8} className="py-0.5 px-3 font-medium">
+                          <span className="font-bold text-emerald-900">
+                            {(d.minutosAbono || 0) > 0
+                              ? `${minutosParaHora(d.minutosAbono || 0)} abonadas`
+                              : "Abono parcial"}
+                          </span>
+                          {d.motivoAbono && (
+                            <span>
+                              {" "}— Motivo: <strong>{d.motivoAbono}</strong>
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
@@ -1512,44 +1822,93 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                   </button>
                 )}
               </div>
-            ) : diaEditando.observacao?.toLowerCase().includes("atestado") ? (
+            ) : (diaEditando.observacao?.toLowerCase().includes("atestado") ||
+              diaEditando.observacao?.toLowerCase().includes("abono") ||
+              diaEditando.observacao?.toLowerCase().includes("abonado") ||
+              Boolean(diaEditando.tipoAbono)) ? (
               <div className="p-3.5 rounded-2xl bg-emerald-950/60 border border-emerald-500/40 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-xs text-emerald-300">
-                  <HeartPulse className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Este dia está <strong>{diaEditando.observacao}</strong> (Sem débito no banco).</span>
+                <div className="flex items-start gap-2.5 text-xs text-emerald-300">
+                  <CalendarCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <span className="block">
+                      <strong>
+                        {diaEditando.tipoAbono === "horas" || (diaEditando.minutosAbono || 0) > 0
+                          ? `Horas Abonadas (${minutosParaHora(diaEditando.minutosAbono || 0)})`
+                          : diaEditando.observacao || "Dia Abonado"}
+                      </strong>{" "}
+                      (Sem débito indevido no banco).
+                    </span>
+                    {diaEditando.motivoAbono && (
+                      <span className="block text-[11px] text-emerald-200/90">
+                        Motivo na folha: <strong>{diaEditando.motivoAbono}</strong>
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleToggleAtestadoDia("nenhum")}
                   className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition-colors shrink-0 cursor-pointer"
                 >
-                  ↺ Reabrir Horários
+                  ↺ Remover Abono
                 </button>
               </div>
             ) : (
-              <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2.5">
+              <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
                 <div className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
-                  <HeartPulse className="w-4 h-4" />
-                  <span>Abono Legal (CLT Art. 473) — Sem Desconto e Sem Débito no Banco:</span>
+                  <CalendarCheck className="w-4 h-4" />
+                  <span>Abonar Dia ou Horas com Motivo (aparece na folha):</span>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    placeholder="Motivo do abono (ex: Doação de sangue, Consulta, Dispensa...)"
+                    value={diaAbonoMotivoRapido}
+                    onChange={(e) => setDiaAbonoMotivoRapido(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleAbonoRapidoDia("dias")}
+                      className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <CalendarCheck className="w-3.5 h-3.5" />
+                      <span>Abonar Dia</span>
+                    </button>
+                    <input
+                      type="text"
+                      placeholder="02:00"
+                      value={diaAbonoHorasRapido}
+                      onChange={(e) => setDiaAbonoHorasRapido(e.target.value)}
+                      className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono text-center focus:outline-none focus:border-sky-500"
+                      title="Duração das horas abonadas (HH:MM)"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAbonoRapidoDia("horas")}
+                      className="py-2 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Abonar Horas</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 pt-2 border-t border-slate-800/80">
+                  <span className="text-[11px] text-slate-500 shrink-0">Atalho rápido:</span>
                   <button
                     type="button"
                     onClick={() => handleToggleAtestadoDia("dia")}
-                    className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                    title="Abona o dia inteiro (Art. 473 CLT)"
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium flex items-center gap-1 cursor-pointer"
                   >
-                    <Stethoscope className="w-3.5 h-3.5" />
-                    <span>Atestado do Dia (Integral)</span>
+                    <Stethoscope className="w-3 h-3" /> Atestado Dia
                   </button>
                   <button
                     type="button"
                     onClick={() => handleToggleAtestadoDia("parcial")}
-                    className="py-2 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-sm transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                    title="Abona horas específicas ou período parcial de consulta"
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium flex items-center gap-1 cursor-pointer"
                   >
-                    <FileCheck2 className="w-3.5 h-3.5" />
-                    <span>Atestado Parcial (Horas)</span>
+                    <FileCheck2 className="w-3 h-3" /> Atestado Parcial
                   </button>
                 </div>
               </div>
@@ -1780,6 +2139,181 @@ export const PainelFolhaVisual: React.FC<PainelFolhaVisualProps> = ({
                 >
                   <HeartPulse className="w-4 h-4" />
                   <span>Abonar Dia(s) na Folha</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ABONAR DIAS OU HORAS COM MOTIVO */}
+      {modalAbonoAberta && colaboradorAtual && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-lg w-full shadow-2xl space-y-5 text-white animate-fade-in">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                  <CalendarCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">
+                    Abonar Dias ou Horas
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Colaborador: <strong className="text-emerald-400">{colaboradorAtual.nome}</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalAbonoAberta(false)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Seletor Dia(s) vs Horas */}
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-950 border border-slate-800 rounded-xl text-xs">
+              <button
+                type="button"
+                onClick={() => setAbonoModo("dias")}
+                className={`py-2 px-3 rounded-lg font-semibold transition-colors cursor-pointer ${
+                  abonoModo === "dias"
+                    ? "bg-emerald-600 text-white"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                Dia(s) Inteiro(s)
+              </button>
+              <button
+                type="button"
+                onClick={() => setAbonoModo("horas")}
+                className={`py-2 px-3 rounded-lg font-semibold transition-colors cursor-pointer ${
+                  abonoModo === "horas"
+                    ? "bg-sky-600 text-white"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                Horas Específicas
+              </button>
+            </div>
+
+            <form onSubmit={handleSalvarNovoAbono} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    {abonoModo === "dias" ? "Data de Início" : "Data do Abono"}
+                  </label>
+                  <input
+                    type="date"
+                    value={abonoDataInicio}
+                    onChange={(e) => setAbonoDataInicio(e.target.value)}
+                    required
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                {abonoModo === "dias" ? (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Quantidade de Dias
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={abonoQtdDias}
+                      onChange={(e) => setAbonoQtdDias(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                      required
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono text-center focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Duração Abonada (HH:MM)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="02:00"
+                      value={abonoHorasStr}
+                      onChange={(e) => setAbonoHorasStr(e.target.value)}
+                      required
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono text-center focus:outline-none focus:border-sky-500"
+                    />
+                    <div className="flex items-center justify-center gap-1.5 mt-1.5">
+                      {["00:30", "01:00", "02:00", "04:00"].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setAbonoHorasStr(preset)}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-mono border transition-colors cursor-pointer ${
+                            abonoHorasStr === preset
+                              ? "bg-sky-600/20 border-sky-500/50 text-sky-300"
+                              : "bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-300">
+                  Motivo do Abono (aparece na folha e no PDF) *
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: Consulta odontológica, doação de sangue, dispensa autorizada..."
+                  value={abonoMotivo}
+                  onChange={(e) => setAbonoMotivo(e.target.value)}
+                  required
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {MOTIVOS_ABONO_SUGERIDOS.map((sugestao) => (
+                    <button
+                      key={sugestao}
+                      type="button"
+                      onClick={() => setAbonoMotivo(sugestao)}
+                      className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-300 hover:text-white transition-colors cursor-pointer"
+                    >
+                      {sugestao}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-[11px] text-emerald-300 leading-relaxed">
+                {abonoModo === "dias"
+                  ? "O(s) dia(s) serão exibidos como abonados na folha com o motivo informado, sem desconto salarial nem débito no banco de horas."
+                  : "As batidas registradas continuam na folha, e as horas abonadas abatem eventual débito do dia com o motivo visível logo abaixo da linha."}
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setModalAbonoAberta(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className={`px-5 py-2.5 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    abonoModo === "dias"
+                      ? "bg-emerald-600 hover:bg-emerald-500"
+                      : "bg-sky-600 hover:bg-sky-500"
+                  }`}
+                >
+                  <CalendarCheck className="w-4 h-4" />
+                  <span>
+                    {abonoModo === "dias" ? "Abonar Dia(s) na Folha" : "Abonar Horas na Folha"}
+                  </span>
                 </button>
               </div>
             </form>

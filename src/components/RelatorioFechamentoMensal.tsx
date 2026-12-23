@@ -269,6 +269,8 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
         acc.diasTrabalhados += f.diasTrabalhados;
         acc.diasFalta += f.diasFalta;
         acc.diasAtestado += f.diasAtestado;
+        acc.diasAbonados += f.diasAbonados || 0;
+        acc.minutosAbonados += f.totalMinutosAbonados || 0;
         acc.trabalhadasMin += f.totalHorasTrabalhadasMinutos;
         acc.nominaisMin += f.totalHorasNominaisMinutos;
         acc.bancoAnteriorMin += l.saldoAnteriorBase;
@@ -295,6 +297,8 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
         diasTrabalhados: 0,
         diasFalta: 0,
         diasAtestado: 0,
+        diasAbonados: 0,
+        minutosAbonados: 0,
         trabalhadasMin: 0,
         nominaisMin: 0,
         bancoAnteriorMin: 0,
@@ -595,6 +599,8 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
       "Dias_Trabalhados",
       "Dias_Falta",
       "Dias_Atestado",
+      "Dias_Abonados",
+      "Horas_Abonadas",
       "Horas_Trabalhadas",
       "Horas_Previstas",
       "Banco_Anterior",
@@ -634,6 +640,8 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
         f.diasTrabalhados,
         f.diasFalta,
         f.diasAtestado,
+        f.diasAbonados || 0,
+        minutosParaHora(f.totalMinutosAbonados || 0),
         minutosParaHora(f.totalHorasTrabalhadasMinutos),
         minutosParaHora(f.totalHorasNominaisMinutos),
         minutosParaHora(l.saldoAnteriorBase, true),
@@ -1021,10 +1029,18 @@ export const RelatorioFechamentoMensal: React.FC<RelatorioFechamentoMensalProps>
 
                       <td className="py-3.5 px-3 text-center font-mono tabular-nums whitespace-nowrap">
                         <div className="font-bold text-slate-200">{f.diasTrabalhados}d</div>
-                        {(f.diasFalta > 0 || f.diasAtestado > 0 || (f.diasFerias || 0) > 0) && (
-                          <div className="text-[10px] space-x-1.5">
+                        {(f.diasFalta > 0 || f.diasAtestado > 0 || (f.diasAbonados || 0) > 0 || (f.totalMinutosAbonados || 0) > 0 || (f.diasFerias || 0) > 0) && (
+                          <div className="text-[10px] space-x-1.5 flex items-center justify-center flex-wrap">
                             {f.diasFalta > 0 && <span className="text-rose-400">{f.diasFalta}f</span>}
                             {f.diasAtestado > 0 && <span className="text-sky-400">{f.diasAtestado}at</span>}
+                            {(f.diasAbonados || 0) > 0 && (
+                              <span className="text-emerald-400" title="Dias abonados">{f.diasAbonados}ab</span>
+                            )}
+                            {(f.totalMinutosAbonados || 0) > 0 && (
+                              <span className="text-emerald-400" title="Horas abonadas">
+                                {minutosParaHora(f.totalMinutosAbonados || 0)}ab
+                              </span>
+                            )}
                             {(f.diasFerias || 0) > 0 && <span className="text-sky-400">{f.diasFerias}fér</span>}
                           </div>
                         )}
